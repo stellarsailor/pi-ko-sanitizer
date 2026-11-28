@@ -1,5 +1,6 @@
 import { readJapaneseHeading, readMixedHanja } from "./hanja.ts";
 import { LEXICON, JAPANESE_LEAKS, KANA_READINGS, SHINJITAI } from "./lexicon.ts";
+import { traditionalForms } from "./variants.ts";
 
 const KANA = /[\u3040-\u30ff]/u;
 const HANGUL = /[가-힣]/u;
@@ -218,6 +219,33 @@ export function readShinjitai(run: string): string | null {
   return cover(han, ZH) ?? readMixedHanja(han)?.reading ?? null;
 }
 
+/**
+ * Read a Han span, falling back to the traditional spelling of its simplified
+ * characters. A simplified leak (活跃) was in no word entry, so the dictionary
+ * could only report it; the traditional form (活躍) is what the table holds.
+ *
+ * A character with several traditional forms (发: 發/髮) is read only when every
+ * readable form agrees on one Korean word, so an ambiguous span is still
+ * reported instead of guessed.
+ */
+function readMixedVariant(token: string): { source: string; reading: string } | undefined {
+  const direct = readMixedHanja(token);
+  if (direct) return direct;
+  const han = /^\p{Script=Han}+/u.exec(token)?.[0] ?? "";
+  if (!han) return undefined;
+  const tail = token.slice(han.length);
+  let found: { source: string; reading: string } | undefined;
+  for (const form of traditionalForms(han)) {
+    // One character per position, so the form's source length still measures the
+    // span in the original text.
+    const reading = readMixedHanja(form + tail);
+    if (!reading) continue;
+    if (found && found.reading !== reading.reading) return undefined;
+    found ??= reading;
+  }
+  return found;
+}
+
 // Swapping words swaps the final consonant, so the particle that follows can
 // end up wrong: 修改가 becomes 수정가 instead of 수정이. Only the single-syllable
 // particles are repaired; 로/으로 needs two syllables and is not worth the code.
@@ -380,7 +408,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
     const original = line;
     line = original.replace(HAN_TOKEN, (token: string, at: number) => {
       if (!HANGUL.test(token)) return token;
-      const reading = readMixedHanja(token);
+      const reading = readMixedVariant(token);
       if (!reading) return token;
       // The curated translation wins over a character-by-character reading.
       const hanPrefix = /^\p{Script=Han}+/u.exec(token)?.[0] ?? "";
@@ -452,12 +480,19 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       // Hangul noun (파일改名) has to come from the 236k word table before it is
       // a finding. A spaced span still needs context, and cited names
       // (青石·白霧·長風) stay out of reach.
+      // A Korean Hanja gloss keeps the traditional spelling, so a run that carries a
+      // simplified character is read even between spaces (复元 → 복원). A span that a
+      // postposition follows is still left alone: that is how a Chinese proper name
+      // (广州市처럼, 广州에서) arrives, and renaming it would be a silent guess.
+      const nextWord = /[가-힣]+/u.exec(after)?.[0] ?? "";
+      const nameLike = POSTPOS.exec(nextWord)?.[0] === nextWord;
+      const readable = !isJapanese && !nameLike && traditionalForms(run).length > 0;
       const korean =
         cover(run, m) ??
         readShinjitai(run) ??
-        (isJapanese || !HANGUL.test(prev) || cited(line, at, run.length)
+        (isJapanese || cited(line, at, run.length) || !(HANGUL.test(prev) || readable)
           ? null
-          : readMixedHanja(run)?.reading ?? null);
+          : readMixedVariant(run)?.reading ?? null);
       if (!korean) {
         // Attached spans are the leak signature. Spaced spans are reported too,
         // under their own kind, because 造字를 is a leak while 北京市처럼 is a name

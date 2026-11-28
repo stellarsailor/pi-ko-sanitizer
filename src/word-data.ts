@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
-export function readWordTable(name: "hanja" | "japanese-headings"): string {
+export function readWordTable(name: "hanja" | "japanese-headings" | "hanzi-simplified"): string {
   try {
     return gunzipSync(readFileSync(new URL(`./data/${name}.tsv.gz`, import.meta.url))).toString("utf8");
   } catch {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 - 2026-11-28
+
+- The 236k word table holds traditional spellings, so every simplified leak (活跃, 复元, 确认) fell through to `zh-unknown` and stayed as Han characters in the reply. A new table maps each simplified character to its traditional forms, and a span is read through them (`活跃` → 활약, `复元` → 복원).
+- A character with several traditional forms (台: 臺/台/檯/颱) is read only when every readable form produces the same Korean word, so `后台` stays reported rather than guessed.
+- A simplified span is read even between spaces, because a Korean Hanja gloss keeps the traditional spelling. A span a postposition follows is still left alone, since that is how a Chinese proper name arrives. Runs with more than 12 enumerable forms keep the old behaviour.
+- 155 words mined from this project's own reply history: every span a real local-model reply emitted inside Korean prose that the dictionary could not read. 153 of 313 unreadable spans found across 1,569 session files now read (`索引` → 색인, `监控` → 감시, `正式版` → 정식판, `服务端` → 서버). Traditional spellings of the same leaks (測試, 資訊, 專案, 配額) are their own keys.
+- Left out on purpose: Chinese city names in a middle-dot list (北京市·上海市), `造字` (the documented unreadable example the tests use), Japanese names, and full Chinese sentences, which the translated-passage cap already protects.
+- Coverage on 65 common leaked technical words (no dictionary entry): particle context 26/65 → 42/65, spaced 18/65 → 38/65, glued 26/65 → 42/65.
+- New table `src/data/hanzi-simplified.tsv.gz` (2,843 rows, 14 KB) from OpenCC `STCharacters.txt` (Apache-2.0), rebuilt by `scripts/build-variants.py` with a pinned hash. Loaded lazily on the first Han run.
+
 ## 0.1.4 - 2026-11-21
 
 - Read Japanese-only character forms through the Korean word table: 変化 becomes 변화 instead of staying as a leak. the shinjitai map to the form the bundled table holds, and a wrong pair cannot produce a wrong word because the table still has to read it uniquely.

@@ -37,12 +37,17 @@ POSSIBILITY OF SUCH DAMAGE.
 
 `japanese-headings.tsv.gz` is adapted from the [Korean Basic Dictionary](https://krdict.korean.go.kr/) provided by the National Institute of Korean Language, November 2026 JSON bulk release. It reverses the written Japanese equivalents of Korean nouns and keeps the top-ranked Korean headword when the ranking has no tie. Kana that only spell a bracketed kanji word, and forms that also translate a Korean adverb, are excluded so that a reading such as 요약's is not applied to an unrelated word. It is distributed under [Creative Commons Attribution-ShareAlike 2.0 Korea](https://creativecommons.org/licenses/by-sa/2.0/kr/). This file does not contain quoted examples or third-party multimedia. See the dictionary's [copyright policy](https://krdict.korean.go.kr/kor/kboardPolicy/copyRightTermsInfo) and [reuse guidance](https://krdict.korean.go.kr/kor/help/helpList).
 
+## Simplified and traditional character pairs
+
+`hanzi-simplified.tsv.gz` maps each simplified character to the traditional forms the word tables hold, derived from [OpenCC](https://github.com/BYVoid/OpenCC) `data/dictionary/STCharacters.txt` at the pinned revision, licensed under [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Only single-character pairs are kept, and a character that is already a candidate at runtime is dropped. The table holds no definitions, examples, media, prompts or model output.
+
 ## Rebuild
 
 Download the pinned Hanja text linked above and the November 2026 snapshot of the [Korean Basic Dictionary JSON bulk export](https://krdict.korean.go.kr/download/downloadPopup), then run:
 
 ```bash
 python3 scripts/build-lexicons.py /path/to/hanja.txt /path/to/krdict.zip
+python3 scripts/build-variants.py /path/to/STCharacters.txt
 ```
 
-The script verifies both input hashes. A newer source snapshot requires verifying its terms and updating the documented snapshot and hash.
+The scripts verify the input hashes. The variant table's pinned SHA-256 is `a0ca1601c70648cf48b33c3c6210ccbecc5c7eead4b4c3daf76587ba2c03582b`. A newer source snapshot requires verifying its terms and updating the documented snapshot and hash.
