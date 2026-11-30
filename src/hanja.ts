@@ -20,8 +20,9 @@ let headingsLoaded = false;
 // heading never pays for the 236k Hanja words.
 function loadHanja() {
   if (hanjaLoaded) return;
+  const rows = readWordTable("hanja").split("\n");
   hanjaLoaded = true;
-  for (const row of readWordTable("hanja").split("\n")) {
+  for (const row of rows) {
     const [reading, source] = row.split("\t");
     if (!reading || !source || source.length < MIN_SOURCE || source.length > MAX_SOURCE) continue;
     // scripts/build-lexicons.py already writes NFKC sources; normalizing 236k
@@ -42,8 +43,9 @@ function loadHanja() {
 
 function loadHeadings() {
   if (headingsLoaded) return;
+  const rows = readWordTable("japanese-headings").split("\n");
   headingsLoaded = true;
-  for (const row of readWordTable("japanese-headings").split("\n")) {
+  for (const row of rows) {
     const [source, reading] = row.split("\t");
     if (source && reading && !HEADINGS.has(source)) HEADINGS.set(source, reading);
   }
