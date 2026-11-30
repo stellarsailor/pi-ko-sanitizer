@@ -14,13 +14,17 @@ const BY_FIRST = new Map<string, string[]>();
 const HEADINGS = new Map<string, string>();
 let hanjaLoaded = false;
 let headingsLoaded = false;
+let hanjaRetryAt = 0;
+let headingsRetryAt = 0;
 
 // Reading 2 MB of dictionary data at startup would delay every reply, so each
 // table waits for the first word that needs it. A reply with only a Japanese
 // heading never pays for the 236k Hanja words.
 function loadHanja() {
-  if (hanjaLoaded) return;
-  const rows = readWordTable("hanja").split("\n");
+  if (hanjaLoaded || Date.now() < hanjaRetryAt) return;
+  const table = readWordTable("hanja");
+  if (!table) { hanjaRetryAt = Date.now() + 5000; return; }
+  const rows = table.split("\n");
   hanjaLoaded = true;
   for (const row of rows) {
     const [reading, source] = row.split("\t");
@@ -42,8 +46,10 @@ function loadHanja() {
 }
 
 function loadHeadings() {
-  if (headingsLoaded) return;
-  const rows = readWordTable("japanese-headings").split("\n");
+  if (headingsLoaded || Date.now() < headingsRetryAt) return;
+  const table = readWordTable("japanese-headings");
+  if (!table) { headingsRetryAt = Date.now() + 5000; return; }
+  const rows = table.split("\n");
   headingsLoaded = true;
   for (const row of rows) {
     const [source, reading] = row.split("\t");
