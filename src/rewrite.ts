@@ -151,10 +151,22 @@ export function applyEdits(
     if (!found) rejected++;
   }
 
-  sites.sort((a, b) => b.at - a.at);
+  // Choose non-overlapping sites on the original text before applying edits.
+  // At the same offset prefer the longest match; otherwise prefer the earlier one.
+  sites.sort((a, b) => a.at - b.at || b.edit.span.length - a.edit.span.length);
+  const selected: Site[] = [];
+  let end = 0;
+  for (const site of sites) {
+    if (site.at < end) continue;
+    selected.push(site);
+    end = site.at + site.edit.span.length;
+  }
+  const selectedEdits = new Set(selected.map(site => site.edit));
+  rejected += new Set(sites.filter(site => !selectedEdits.has(site.edit)).map(site => site.edit)).size;
+  selected.reverse();
   let out = text;
   const applied: Edit[] = [];
-  for (const site of sites) {
+  for (const site of selected) {
     const { edit, at } = site;
     const next = out[at + edit.span.length] ?? "";
     // Particles follow nouns. A verb form (충족하는, 나눈다) must not get one.
@@ -166,7 +178,7 @@ export function applyEdits(
     if (!applied.includes(edit)) applied.push(edit);
   }
 
-  return { text: out, applied, count: sites.length, rejected };
+  return { text: out, applied, count: selected.length, rejected };
 }
 
 /**
