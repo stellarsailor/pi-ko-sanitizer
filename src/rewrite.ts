@@ -349,7 +349,11 @@ export async function rewriteReply(
   });
   if (!spans.length) return keep();
 
-  const budget = Math.max(1, options.timeoutMs);
+  // Node clamps NaN, Infinity and overflowing timer delays to 1ms. Keep an
+  // invalid configuration from silently making every rewrite time out.
+  const budget = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 && options.timeoutMs <= 2_147_483_647
+    ? Math.max(1, Math.floor(options.timeoutMs))
+    : 12_000;
   const deadlineAt = started + budget;
   const remaining = () => deadlineAt - Date.now();
 
