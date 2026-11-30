@@ -390,3 +390,14 @@ test("a single kana is allowed only as a name tail", async () => {
   assert.equal(shapeProblem("까", "**의", "か", "할"), "japanese particle");
   assert.equal(shapeProblem("인가", "**의 문제", "か", "할"), "japanese particle");
 });
+
+test("overlapping model spans only replace the longest safe span", () => {
+  const long = { span: "执行任务", reading: "업무 수행" };
+  const short = { span: "任务", reading: "작업" };
+  for (const edits of [[long, short], [short, long]]) {
+    const out = applyEdits("执行任务 완료", edits, noneProtected);
+    assert.equal(out.text, "업무 수행 완료");
+    assert.equal(out.count, 1);
+    assert.equal(out.rejected, 1);
+  }
+});
