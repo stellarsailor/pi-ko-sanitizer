@@ -390,3 +390,15 @@ test("a single kana is allowed only as a name tail", async () => {
   assert.equal(shapeProblem("까", "**의", "か", "할"), "japanese particle");
   assert.equal(shapeProblem("인가", "**의 문제", "か", "할"), "japanese particle");
 });
+
+test("invalid rewrite timeout uses a usable default", async () => {
+  const { rewriteReply } = await import("../src/rewrite.ts");
+  for (const timeoutMs of [NaN, Infinity, 0, -1, 2_147_483_648]) {
+    const result = await rewriteReply("造字 항목", ["造字"], async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return '[{"span":"造字","reading":"조자"}]';
+    }, { timeoutMs }, noneProtected);
+    assert.equal(result.timedOut, false);
+    assert.equal(result.text, "조자 항목");
+  }
+});
