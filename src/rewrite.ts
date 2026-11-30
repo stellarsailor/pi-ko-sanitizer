@@ -349,7 +349,10 @@ export async function rewriteReply(
   });
   if (!spans.length) return keep();
 
-  const budget = Math.max(1, options.timeoutMs);
+  // Node timers overflow above a signed 32-bit delay and treat NaN as 1 ms.
+  const budget = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    ? Math.min(2_147_483_647, Math.max(1, Math.trunc(options.timeoutMs)))
+    : 12_000;
   const deadlineAt = started + budget;
   const remaining = () => deadlineAt - Date.now();
 
