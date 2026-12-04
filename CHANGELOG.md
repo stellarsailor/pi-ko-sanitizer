@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6 - 2026-12-04
+
+- The model correction step is removed, together with `src/rewrite.ts` and its four test files. Reading a span character by character leaves nothing for a model to decide, so the step could only cost a provider round trip: the request covered the whole text part, not just the leak, and every reply that hit it paid a second model call. The dictionary pass is now the only pass. `PI_KO_SANITIZER_LLM`, `PI_KO_SANITIZER_LLM_TIMEOUT` and `PI_KO_SANITIZER_VERIFY` are gone, and `/zh-ko` reports replaced and flagged only.
+- `candidates()` and `protectedMask()` were the model step's inputs and are gone too. A span no table can read is still logged as `zh-unknown` or `ja-kana`.
+- A Han span that no table entry covers is now read character by character: each character takes the reading it carries most often in the 236k word table, so a Chinese-only word leaves no Han character in the reply (身子 → 신자, 造字 → 조자, 后台 → 후태, 广州市 → 광주시). The substitution is logged as `zh-guess`, so a wrong guess stays in the log instead of being hidden.
+- This replaces the old rule that an unreadable or ambiguous span was only reported and left in Chinese. Reading the span is the goal, not reporting it.
+- A span a postposition follows is now read too, so a Chinese proper name arrives in Hangul (广州市처럼 → 광주시처럼).
+- Hanja glosses (개명(改名)), middle-dot citation lists (調사·연結), terms the user asked about, code, and URLs keep their characters, as before. The guards are now also applied per run, because a run is only part of a gloss and a protected term.
+- A character with no reading in the table at all (丢 has none) is the only case that stays in Chinese, and that span is reported as `zh-unknown`.
+- New table `src/data/hanja-chars.tsv.gz` (27,540 rows, 101 KB) from the same pinned libhangul snapshot: the one-character entries the word table drops, so a character the 236k words never spell (概, 丢) still has a reading. Built by `scripts/build-hanja-chars.py`, which checks the pinned hash. A simplified character with no entry of its own is then read through its traditional forms and then through this table.
+- A whole Han sentence and a line with more than twelve distinct replacements used to be skipped as translated text (`foreign-line`, `cap-trip`). Both now read, because a reply with no Han characters is the goal; the kinds are gone from the diagnostic log and the tests assert the reading instead. Awkward Korean from a machine-translated sentence is louder than a silent Chinese pass-through.
+
+- A particle that rode on a Han token kept the final consonant of the original Chinese word: `消息를` came out as 소식를 instead of 소식을. The word-table path now repairs the particle the same way the span path already did, so `讨论를` reads 토론을 and `集团를` reads 집단을.
+- The curated table now wins over the literal Hanja reading for 26 of the modern words a Korean writer actually types: 工具 → 공구 (도구), 结构 → 결구 (구조), 响应 → 향응 (응답), 限制 → 한제 (제한), 请求 → 청구 (요청), 发现 → 발현 (발견), 显示 → 현시 (표시), 提高 → 제고 (향상), 消息 → 소식 (메시지), 接收 → 접수 (수신), 内核 → 내핵 (커널), 协议 → 협의 (프로토콜), 约束 → 약속 (제약), 会话 → 회화 (세션). Traditional spellings (結構, 響應, 數據, 風險, 腳本) are their own keys.
+- 40 of 157 common leaked words that had no dictionary entry now read: 数据 → 데이터, 分析 → 분석, 逻辑 → 로직, 超时 → 타임아웃, 脚本 → 스크립트, 模板 → 템플릿, 流程 → 절차, 风险 → 위험, 校验 → 검증, 看法 → 견해, 下载 → 다운로드, 成本 → 비용, 反馈 → 피드백, plus the toolchain nouns 分支, 回滚, 阈值, 权重, 管道, 选项, 許可證, 仓库, 通知, 信号.
+- Left out on purpose: `没有` needs a sentence-level negation rule, not a word substitution, so it is still reported as `zh-unknown` instead of becoming the ungrammatical 없 문제.
+
 ## 0.1.5 - 2026-11-28
 
 - The 236k word table holds traditional spellings, so every simplified leak (活跃, 复元, 确认) fell through to `zh-unknown` and stayed as Han characters in the reply. A new table maps each simplified character to its traditional forms, and a span is read through them (`活跃` → 활약, `复元` → 복원).

@@ -4,8 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { preloadWordTables } from "./hanja.ts";
-import { processText, candidates, askedSpans, protectedMask, type Finding } from "./sanitize.ts";
-import { rewriteReply } from "./rewrite.ts";
+import { processText, askedSpans, type Finding } from "./sanitize.ts";
 
 // Uncertain leaks go here, never into the reply. One JSON object per line.
 const LOG = join(homedir(), ".pi", "agent", "logs", "ko-sanitizer-diag.jsonl");
@@ -14,14 +13,8 @@ const DEBUG = Boolean(process.env.PI_KO_SANITIZER_DEBUG);
 // Raw leak text is off by default: the log is a counter, not a copy of the
 // reply. Set PI_KO_SANITIZER_LOG_TEXT=1 when you need to read the spans.
 const LOG_TEXT = process.env.PI_KO_SANITIZER_LOG_TEXT === "1";
-// The sentence-level rewrite costs a model round trip per reply, so it is opt-in.
-const LLM = process.env.PI_KO_SANITIZER_LLM === "1";
 // PI_KO_SANITIZER_OFF=1 loads the package but does not edit or log replies.
 const OFF = process.env.PI_KO_SANITIZER_OFF === "1";
-const VERIFY = process.env.PI_KO_SANITIZER_VERIFY === "1";
-const LLM_TIMEOUT_MS = Number(process.env.PI_KO_SANITIZER_LLM_TIMEOUT ?? 12000);
-const LLM_MAX_SPANS = 8;
-const LLM_MAX_CHARS = 6000;
 
 // The log holds model text inside 40-character windows, so a key that rode
 // along in a reply would be written to disk. Nothing here is worth that risk:
@@ -97,46 +90,11 @@ function lastUserText(ctx: ExtensionContext): string {
   return "";
 }
 
-async function rewritePart(
-  text: string,
-  spans: string[],
-  ctx: ExtensionContext,
-  protect: (span: string) => boolean,
-): Promise<{ text: string; applied: number; ms: number; timedOut: boolean }> {
-  const model = ctx.model;
-  if (!model || !ctx.modelRegistry.hasConfiguredAuth(model)) {
-    return { text, applied: 0, ms: 0, timedOut: false };
-  }
-  const base = protectedMask(text);
-  const guard = (offset: number, length: number) =>
-    base(offset, length) || protect(text.slice(offset, offset + length));
-  const outcome = await rewriteReply(
-    text,
-    spans,
-    async (prompt, signal) => {
-      // The signal must reach the provider: that is what cancels the HTTP request.
-      const response = await ctx.modelRegistry.complete(
-        model,
-        { messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },
-        { signal, sessionId: `ko-sanitizer-${Date.now()}` },
-      );
-      return response.content
-        .filter((c): c is { type: "text"; text: string } => c.type === "text")
-        .map((c) => c.text)
-        .join("\n");
-    },
-    { timeoutMs: LLM_TIMEOUT_MS, verify: VERIFY },
-    guard,
-  );
-  return { text: outcome.text, applied: outcome.applied.length, ms: outcome.ms, timedOut: outcome.timedOut };
-}
-
 export default function (pi: ExtensionAPI) {
   // The tables cost about 250 ms to build; pay it while Pi finishes starting.
   setImmediate(preloadWordTables);
   let replaced = 0;
   let flagged = 0;
-  let rewritten = 0;
 
   pi.on("message_end", async ({ message }, ctx) => {
     if (OFF || message.role !== "assistant") return;
@@ -153,31 +111,6 @@ export default function (pi: ExtensionAPI) {
     replaced += changed;
     flagged += found.length;
 
-    // Sentence-level rewrite: only for leaks the dictionary could not read, one
-    // attempt, and the reply is kept if the model fails or answers off-contract.
-    let llm = { applied: 0, ms: 0, timedOut: 0 };
-    if (LLM && found.length) {
-      const perPart = content.filter((p) => p.type === "text");
-      const totalChars = perPart.reduce((n, p) => n + p.text.length, 0);
-      if (totalChars <= LLM_MAX_CHARS) {
-        try {
-          for (const [index, part] of content.entries()) {
-            if (part.type !== "text") continue;
-            const spans = [...new Set(candidates(part.text).filter((span) => !protect(span)))].slice(0, LLM_MAX_SPANS);
-            if (!spans.length) continue;
-            const out = await rewritePart(part.text, spans, ctx, protect);
-            llm = { applied: out.applied, ms: out.ms, timedOut: Number(out.timedOut) };
-            if (out.text !== part.text) content[index] = { ...part, text: out.text };
-            rewritten += out.applied;
-            break;
-          }
-        } catch (error) {
-          // Fail open: the dictionary result stands, the reply is never lost.
-          if (DEBUG) log({ t: new Date().toISOString(), pid: process.pid, msg: "llm-error", error: String(error).slice(0, 120) });
-        }
-      }
-    }
-
     log({
       t: new Date().toISOString(),
       pid: process.pid,
@@ -185,22 +118,18 @@ export default function (pi: ExtensionAPI) {
       chars: content.reduce((n, p) => n + (p.type === "text" ? p.text.length : 0), 0),
       changed,
       flagged: found.length,
-      llmApplied: llm.applied,
-      llmMs: llm.ms,
-      llmTimedOut: llm.timedOut,
     });
     if (DEBUG) log({ t: new Date().toISOString(), pid: process.pid, msg: "inspect", parts: content.length });
     if (found.length) log({ t: new Date().toISOString(), pid: process.pid, msg: "findings", count: found.length, findings: found.map(findingRecord) });
-    const touched = changed > 0 || llm.applied > 0;
-    if (!touched) return;
+    if (changed === 0) return;
     return { message: { ...message, content } };
   });
 
   // The package is judged by how often it fires, so the counter ships with it.
   pi.registerCommand("zh-ko", {
-    description: "Show replaced, flagged and rewritten counts for this session",
+    description: "Show replaced and flagged counts for this session",
     handler: async (_args, ctx) => {
-      ctx.ui.notify(`replaced ${replaced}, flagged ${flagged}, rewritten ${rewritten} (log: ${LOG})`, "info");
+      ctx.ui.notify(`replaced ${replaced}, flagged ${flagged} (log: ${LOG})`, "info");
     },
   });
 }

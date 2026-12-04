@@ -33,6 +33,10 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
+## Single-character readings
+
+`hanja-chars.tsv.gz` is built from the same pinned libhangul snapshot, keeping the one-character entries that the word table drops. It carries the same copyright and license as the Hanja word pairs above. `scripts/build-hanja-chars.py` rebuilds it from the pinned file and checks the hash.
+
 ## Japanese and Korean word pairs
 
 `japanese-headings.tsv.gz` is adapted from the [Korean Basic Dictionary](https://krdict.korean.go.kr/) provided by the National Institute of Korean Language, November 2026 JSON bulk release. It reverses the written Japanese equivalents of Korean nouns and keeps the top-ranked Korean headword when the ranking has no tie. Kana that only spell a bracketed kanji word, and forms that also translate a Korean adverb, are excluded so that a reading such as 요약's is not applied to an unrelated word. It is distributed under [Creative Commons Attribution-ShareAlike 2.0 Korea](https://creativecommons.org/licenses/by-sa/2.0/kr/). This file does not contain quoted examples or third-party multimedia. See the dictionary's [copyright policy](https://krdict.korean.go.kr/kor/kboardPolicy/copyRightTermsInfo) and [reuse guidance](https://krdict.korean.go.kr/kor/help/helpList).

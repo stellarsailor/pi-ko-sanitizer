@@ -12,12 +12,12 @@ test("a simplified leak glued to Korean words is read too", () => {
   assert.deepEqual(sanitize("리는 活跃해요"), { text: "리는 활약해요", count: 1 });
 });
 
-test("an ambiguous simplified character is reported, never guessed", () => {
-  // 台 is 臺/台/檯/颱, so 后台 could be later 대 or 태: the span stays as it was.
+test("an ambiguous simplified character is read from its most common readings", () => {
+  // 后台 could be later 대 or 태. The guess is logged, not hidden.
   const result = processText("이는 后台 기록입니다");
-  assert.equal(result.text, "이는 后台 기록입니다");
-  assert.equal(result.count, 0);
-  assert.deepEqual(result.findings.map((f) => f.kind), ["zh-spaced"]);
+  assert.equal(result.text, "이는 후태 기록입니다");
+  assert.equal(result.count, 1);
+  assert.deepEqual(result.findings.map((f) => f.kind), ["zh-guess"]);
 });
 
 test("leaks mined from reply history are read", () => {
@@ -27,9 +27,9 @@ test("leaks mined from reply history are read", () => {
   assert.deepEqual(sanitize("服务端 검증"), { text: "서버 검증", count: 1 });
 });
 
-test("a simplified word the table does not hold is still reported", () => {
+test("a word the table does not hold is still read when every character has a reading", () => {
   const result = processText("표기 문제로 造字와 丢掉를 논했다");
-  assert.equal(result.text, "표기 문제로 造字와 丢掉를 논했다");
+  assert.equal(result.text, "표기 문제로 조자와 주도를 논했다");
   assert.deepEqual(result.findings.map((f) => f.text), ["造字", "丢掉"]);
 });
 

@@ -1,4 +1,4 @@
-import { readJapaneseHeading, readMixedHanja } from "./hanja.ts";
+import { readCharByChar, readJapaneseHeading, readMixedHanja } from "./hanja.ts";
 import { LEXICON, JAPANESE_LEAKS, KANA_READINGS, SHINJITAI } from "./lexicon.ts";
 import { traditionalForms } from "./variants.ts";
 
@@ -56,7 +56,6 @@ function* protectedRanges(text: string): Generator<[number, number]> {
 // One contiguous CJK span: Han, hiragana or katakana, in any mix. A span that
 // carries kana is a Japanese span, so Han inside it is never treated as Chinese.
 const CJK_RUN = /[\p{Script=Han}\u3040-\u30ff]+/gu;
-const CJK_ALL = /[\p{Script=Han}\u3040-\u30ff]/gu;
 // No trailing lookahead: on a long Han run it made the engine backtrack over every
 // prefix. The end of the match is checked in the replacement instead.
 const HAN_TOKEN = /(?<![\p{L}\p{N}_/\\])\p{Script=Han}[\p{Script=Han}가-힣]*/gu;
@@ -108,8 +107,7 @@ const JP_GRAMMAR = new Set([
   "です", "ます", "から", "まで", "より", "ほど", "ので", "のに", "けど",
 ]);
 // What can follow a name in Korean: a particle, punctuation, or nothing.
-// Shared with the rewrite layer so both refuse the same kana: a particle after a
-// Korean word is the Japanese sentence, not a truncated name.
+// A particle after a Korean word is the Japanese sentence, not a truncated name.
 export function isJapaneseGrammar(span: string): boolean {
   return JP_GRAMMAR.has(span);
 }
@@ -259,9 +257,9 @@ export function fixParticle(word: string, next: string): string | null {
   return (hasFinal ? AFTER_FINAL : AFTER_VOWEL)[next] ?? null;
 }
 
-/** A leak site we detected but deliberately did not rewrite. */
+/** A leak site. `zh-guess` was rewritten from character readings; the rest were left as they came. */
 export interface Finding {
-  kind: "zh-unknown" | "ja-unknown" | "ja-shinjitai" | "ja-kana" | "zh-spaced" | "cap-trip" | "foreign-line";
+  kind: "zh-unknown" | "ja-unknown" | "ja-shinjitai" | "ja-kana" | "zh-spaced" | "zh-guess";
   text: string;
   why: string;
 }
@@ -274,39 +272,12 @@ const POSTPOS = /^(?:처럼|보다|마다|조차|마저|부터|까지|이나|이
 // Latin characters and digits also count as attachment points for a leak.
 const GLUE = /[가-힣A-Za-z0-9]/u;
 
-const MIDDLE_DOT = /[·・]/u;
-const ALL_HAN = /^\s*\p{Script=Han}+\s*$/u;
-
-/**
- * Han characters that belong to a middle-dot citation list such as 北京·上海.
- * Splitting on whitespace keeps this linear, where matching Han runs back to back
- * over a long Han paragraph was quadratic.
- */
-function citedHanCount(line: string): number {
-  if (!MIDDLE_DOT.test(line)) return 0;
-  let total = 0;
-  for (const word of line.split(/\s+/)) {
-    if (!MIDDLE_DOT.test(word)) continue;
-    for (const part of word.split(MIDDLE_DOT)) {
-      if (ALL_HAN.test(part)) total += part.trim().length;
-    }
-  }
-  return total;
-}
-
 // A citation list (北京市·上海市·深圳市) is names, not leaks: skip a span that is
 // joined to its neighbour by a middle dot or sits inside one.
 function cited(line: string, at: number, len: number): boolean {
   const before = line.slice(0, at);
   const after = line.slice(at + len);
   return /[·・]\s*$/.test(before) || /^\s*[·・]/.test(after);
-}
-
-/** Spans the dictionary could not read, for a sentence-level rewrite step. */
-export function candidates(text: string): string[] {
-  return processText(text).findings
-    .filter((f) => UNREADABLE.has(f.kind))
-    .map((f) => f.text);
 }
 
 export interface ProcessResult {
@@ -319,10 +290,6 @@ export interface SanitizeResult {
   text: string;
   count: number;
 }
-
-// Kinds a sentence-level rewrite can still read: the dictionary saw the span and
-// did not know it.
-const UNREADABLE = new Set<Finding["kind"]>(["zh-unknown", "ja-unknown", "ja-shinjitai", "ja-kana", "zh-spaced"]);
 
 const MAX_FINDINGS = 20;
 const clip = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}…` : text);
@@ -381,7 +348,6 @@ export function processText(text: string, options: ProcessOptions = {}): Process
   const flag = (kind: Finding["kind"], at: string, why: string) => {
     if (findings.length < MAX_FINDINGS) findings.push({ kind, text: clip(at), why });
   };
-  const distinct = new Set<string>();
   let count = 0;
 
   const passLine = (line: string, nextLine?: string): string => {
@@ -389,22 +355,10 @@ export function processText(text: string, options: ProcessOptions = {}): Process
     if (heading && !protect?.(heading.label)) {
       const { at, label, reading } = heading;
       line = line.slice(0, at) + reading + line.slice(at + label.length);
-      distinct.add(label);
       count++;
     }
     // Japanese original or quotation: the line reads as Japanese.
     if (isJapaneseLine(line)) return line;
-    // A line that is mostly Han is translated text the user asked to keep, not a
-    // leak. The previous guard counted dictionary words, which punished exactly
-    // the replies with the most leaks: four distinct words disabled the pass.
-    // Names in a citation list (北京市·上海市) are not translation, so they do not
-    // count towards the "mostly Han" verdict.
-    const citedHan = citedHanCount(line);
-    const cjk = (line.match(CJK_ALL)?.length ?? 0) - citedHan;
-    if (cjk >= 8 && cjk / (cjk + (line.match(HANGUL_ALL)?.length ?? 0)) > 0.5) {
-      flag("foreign-line", line, "mostly Han line, treated as translation");
-      return line;
-    }
     const original = line;
     line = original.replace(HAN_TOKEN, (token: string, at: number) => {
       if (!HANGUL.test(token)) return token;
@@ -427,7 +381,11 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       // Dictionary word readings are not evidence of a translated passage, so they
       // do not count towards the translation cap.
       count++;
-      return reading.reading + token.slice(reading.source.length);
+      // A particle riding on the token keeps the final consonant of the Chinese
+      // word: 消息를 must read 메시지를, not 소식를.
+      const tail = token.slice(reading.source.length);
+      const repaired = fixParticle(reading.reading, tail[0] ?? "");
+      return reading.reading + (repaired ? repaired + tail.slice(1) : tail);
     });
 
     let out = "";
@@ -462,7 +420,6 @@ export function processText(text: string, options: ProcessOptions = {}): Process
         if (tailKana) {
           if (tailKana.trimPrev) out = out.slice(0, -1);
           out += tailKana.text;
-          distinct.add(run);
           count++;
           continue;
         }
@@ -494,17 +451,46 @@ export function processText(text: string, options: ProcessOptions = {}): Process
           ? null
           : readMixedVariant(run)?.reading ?? null);
       if (!korean) {
+        // Last resort before the span is left in Chinese: read it character by
+        // character. A word the tables know never reaches here, so this only
+        // fills the gap they leave, including Chinese-only words (身子) and names
+        // (广州市) that have no Korean word entry at all. The guards the token pass
+        // applies are repeated on the whole word: a run that is only part of a
+        // protected term, a Hanja gloss, or a citation is not guessed at.
+        const tailHangul = /^[가-힣]*/u.exec(after)?.[0] ?? "";
+        const head = /[\p{Script=Han}가-힣]*$/u.exec(line.slice(0, at))?.[0] ?? "";
+        const word = head + run + tailHangul;
+        // A term the user asked about can be the word itself or a part of it, so
+        // every span that contains this run is offered to the protect predicate.
+        let asked = false;
+        for (let start = 0; start <= head.length && !asked; start++) {
+          for (let end = 0; end <= tailHangul.length && !asked; end++) {
+            asked = Boolean(protect?.(word.slice(start, word.length - tailHangul.length + end)));
+          }
+        }
+        const guarded = isJapanese
+          || /[·・]\s*$/u.test(line.slice(0, at - head.length)) || /^\s*[·・]/u.test(after.slice(tailHangul.length))
+          || (GLOSS_BEFORE.test(line.slice(0, at)) && CLOSE.test(after[tailHangul.length] ?? ""))
+          || asked;
+        const guessed = guarded ? undefined : (readMixedHanja(run)?.reading ?? readCharByChar(run));
+        if (guessed) {
+          const fixed = fixParticle(guessed, next);
+          out += fixed ? `${guessed}${fixed}` : guessed;
+          if (fixed) last++;
+          count++;
+          flag("zh-guess", run, "no dictionary reading, read per character");
+          continue;
+        }
         // Attached spans are the leak signature. Spaced spans are reported too,
         // under their own kind, because 造字를 is a leak while 北京市처럼 is a name
-        // and only context can tell them apart: the rewrite step decides, and a
-        // caller that ignores `zh-spaced` sees exactly the old behaviour.
+        // that no table reads.
         if (attached || shinjitai) {
           flag(shinjitai ? "ja-shinjitai" : isJapanese ? "ja-unknown" : "zh-unknown", run,
             shinjitai ? "Japanese shinjitai, no word-table reading"
               : isJapanese ? "Japanese leak, no dictionary reading" : "Han leak, no dictionary reading");
         } else if (isJapanese && !HAN.test(run)) {
           // Kana alone is never Korean: no reading here, so the span is reported
-          // for the rewrite step instead of vanishing from the count.
+          // instead of vanishing from the count.
           flag("ja-kana", run, "kana run, no dictionary reading");
         } else if (!isJapanese && run.length >= 2 && run.length <= 4 && !cited(line, at, run.length)) {
           flag("zh-spaced", run, "spaced Han span, needs context");
@@ -515,7 +501,6 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       const fixed = fixParticle(korean, next);
       out += fixed ? `${korean}${fixed}` : korean;
       if (fixed) last++;
-      distinct.add(run);
       count++;
     }
     return out + line.slice(last);
@@ -536,13 +521,6 @@ export function processText(text: string, options: ProcessOptions = {}): Process
     last = end;
   }
   out += passPlain(last, text.length);
-
-  // shortcut: many distinct dictionary words suggest a translation; revisit
-  // this heuristic if it suppresses changes in ordinary mixed-language replies.
-  if (distinct.size > 12) {
-    flag("cap-trip", [...distinct].join(" "), "over 12 distinct words, treated as translation");
-    return { text, count: 0, findings: findings.slice(0, MAX_FINDINGS) };
-  }
   return { text: out, count, findings };
 }
 
@@ -572,32 +550,4 @@ export function askedSpans(message: string): (span: string) => boolean {
   // A short question is about its terms even without quotes.
   const short = message.length <= 400;
   return (span: string) => terms.has(span) || (short && message.includes(span));
-}
-
-/**
- * Offsets a rewrite must never touch, computed from the same rules the dictionary
- * pass applies: code, URLs, quotations that carry kana, Hanja glosses, and lines
- * that read as Japanese.
- *
- * The line rule matters for repeated spans: a span that leaks in one Korean
- * sentence can also sit inside a Japanese quotation further down, and replacing
- * every occurrence without this guard rewrote the quotation.
- */
-export function protectedMask(text: string): (offset: number, length: number) => boolean {
-  const ranges = [...protectedRanges(text)];
-  for (const m of text.matchAll(QUOTED)) {
-    if (!KANA.test(m[0])) continue;
-    const at = m.index ?? 0;
-    ranges.push([at, at + m[0].length]);
-  }
-  for (const m of text.matchAll(/[가-힣][([{<〔]\s*[\p{Script=Han}]+\s*[)\]}>〕]/gu)) {
-    const at = m.index ?? 0;
-    ranges.push([at, at + m[0].length]);
-  }
-  let lineStart = 0;
-  for (const line of text.split("\n")) {
-    if (isJapaneseLine(line)) ranges.push([lineStart, lineStart + line.length]);
-    lineStart += line.length + 1;
-  }
-  return (offset, length) => ranges.some(([s, e]) => offset >= s && offset + length <= e);
 }
