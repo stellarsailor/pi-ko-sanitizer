@@ -1,13 +1,17 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { preloadWordTables } from "./hanja.ts";
 import { processText, askedSpans, type Finding } from "./sanitize.ts";
 
 // Uncertain leaks go here, never into the reply. One JSON object per line.
-const LOG = join(homedir(), ".pi", "agent", "logs", "ko-sanitizer-diag.jsonl");
+const DIR = join(homedir(), ".pi", "agent", "logs");
+const LOG = join(DIR, "ko-sanitizer-diag.jsonl");
+// Names that must survive in Korean, kept out of the published package: the reply
+// log and this file are the only place a personal name belongs.
+const LOCAL_LEXICON = join(homedir(), ".pi", "agent", "ko-sanitizer-lexicon.json");
 const MAX_LOG = 512 * 1024;
 const DEBUG = Boolean(process.env.PI_KO_SANITIZER_DEBUG);
 // Raw leak text is off by default: the log is a counter, not a copy of the
@@ -46,18 +50,46 @@ function safe(value: unknown): unknown {
   return value;
 }
 
+let logModeSet = false;
+
 function log(record: Record<string, unknown>) {
   const line = JSON.stringify(safe(record));
   try {
     if (statSync(LOG).size > MAX_LOG) renameSync(LOG, `${LOG}.1`);
-    appendFileSync(LOG, `${line}\n`);
+    appendFileSync(LOG, `${line}\n`, { mode: 0o600 });
   } catch {
     try {
-      mkdirSync(dirname(LOG), { recursive: true });
-      appendFileSync(LOG, `${line}\n`);
+      mkdirSync(DIR, { recursive: true, mode: 0o700 });
+      appendFileSync(LOG, `${line}\n`, { mode: 0o600 });
     } catch {
       // A missing diagnostic log must never cost the user their reply.
+      return;
     }
+  }
+  // mode is only applied when the file is created, so an existing 0644 log keeps
+  // its permissions until chmod runs. Once per process, and after a rotation.
+  if (logModeSet) return;
+  try {
+    chmodSync(LOG, 0o600);
+    logModeSet = true;
+  } catch {
+    // A log on a filesystem without POSIX modes is not worth a failed reply.
+  }
+}
+
+/** Read the optional local names file: {"山田太郎": "야마다 타로"} or [[key, value]]. */
+export function localLexicon(): ReadonlyArray<readonly [string, string]> | undefined {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(LOCAL_LEXICON, "utf8"));
+    const entries = Array.isArray(raw) ? raw : Object.entries(raw as Record<string, unknown>);
+    const pairs = entries.filter(
+      (entry): entry is [string, string] => Array.isArray(entry) && entry.length === 2
+        && typeof entry[0] === "string" && typeof entry[1] === "string",
+    );
+    return pairs.length ? pairs : undefined;
+  } catch {
+    // No file, no permission, or a broken file: the bundled tables still work.
+    return undefined;
   }
 }
 
@@ -93,6 +125,7 @@ function lastUserText(ctx: ExtensionContext): string {
 export default function (pi: ExtensionAPI) {
   // The tables cost about 250 ms to build; pay it while Pi finishes starting.
   setImmediate(preloadWordTables);
+  const extraLexicon = localLexicon();
   let replaced = 0;
   let flagged = 0;
 
@@ -103,7 +136,7 @@ export default function (pi: ExtensionAPI) {
     const protect = askedSpans(lastUserText(ctx));
     const content = message.content.map((part) => {
       if (part.type !== "text") return part;
-      const result = processText(part.text, { protect });
+      const result = processText(part.text, { protect, extraLexicon });
       changed += result.count;
       found.push(...result.findings);
       return result.count ? { ...part, text: result.text } : part;

@@ -37,3 +37,98 @@ test("traditional spelling takes the same modern word", () => {
 test("a leak attached to a Korean word is read as well", () => {
   assert.equal(processText("설정을 修改한 뒤 数据를 지웁니다.").text, "설정을 수정한 뒤 데이터를 지웁니다.");
 });
+
+test("a leaked compound is read as the words it is made of", () => {
+  // Reading the whole run at once gave 업무류정 and 착오처리; the halves are words.
+  assert.equal(sanitize("어떤业务流程을 처리하는지 알려 주세요.").text, "어떤업무 절차를 처리하는지 알려 주세요.");
+  assert.equal(sanitize("错误处理 방식을 정했습니다.").text, "오류처리 방식을 정했습니다.");
+  assert.equal(sanitize("代码审查 결과입니다.").text, "코드검토 결과입니다.");
+});
+
+test("a compound with a learned phrase keeps the particle correct", () => {
+  assert.equal(sanitize("会议记录를 보관합니다.").text, "회의 기록을 보관합니다.");
+  assert.equal(sanitize("权限管理를 맡습니다.").text, "권한 관리를 맡습니다.");
+});
+
+test("a compound written whole now reads as its words", () => {
+  const result = processText("系统架构를 그립니다.");
+  assert.equal(result.text, "시스템 구조를 그립니다.");
+  assert.deepEqual(result.findings, []);
+});
+
+test("spans mined from this machine's session files read as words", () => {
+  assert.equal(sanitize("수백 ms以内 작업입니다.").text, "수백 ms이내 작업입니다.");
+  assert.equal(sanitize("레포에 身子는 준비되어 있습니다.").text, "레포에 몸은 준비되어 있습니다.");
+  assert.equal(sanitize("下一步는 이슈를 기다립니다.").text, "다음 단계는 이슈를 기다립니다.");
+});
+
+test("a name in the user's local file becomes Korean without shipping it in the package", () => {
+  // Personal names belong in ~/.pi/agent/ko-sanitizer-lexicon.json, not in the
+  // published table, so they arrive as injected data.
+  const extraLexicon = [["山田太郎", "야마다 타로"], ["田中花子", "다나카 하나코"]];
+  assert.equal(processText("山田太郎와 田中花子 이야기입니다.", { extraLexicon }).text, "야마다 타로와 다나카 하나코 이야기입니다.");
+  // Without the file the same span still leaves no Han character behind.
+  assert.equal(sanitize("山田太郎 이야기입니다.").text, "산전태낭 이야기입니다.");
+});
+
+test("a Hanja Korean name is read with word-initial dueum, with no table entry", () => {
+  assert.equal(sanitize("盧武鉉 대통령입니다.").text, "노무현 대통령입니다.");
+  assert.equal(sanitize("盧氏와 羅氏가 만났습니다.").text, "노씨와 나씨가 만났습니다.");
+  assert.equal(sanitize("禮節을 지킵니다.").text, "예절을 지킵니다.");
+});
+
+test("a span seen once still earns an entry when a reading would be wrong", () => {
+  assert.equal(sanitize("행사는 定居했습니다.").text, "행사는 정착했습니다.");
+});
+
+test("a Korean word after a Han span keeps its boundary", () => {
+  // Reading the first character of the tail as a particle is what turned
+  // 数据이다 into 데이터가다.
+  assert.equal(sanitize("이 값은 数据이다.").text, "이 값은 데이터이다.");
+  assert.equal(sanitize("이것은 代码이에요.").text, "이것은 코드이에요.");
+  assert.equal(sanitize("설정이 修改가능합니다.").text, "설정이 수정가능합니다.");
+  assert.equal(sanitize("앞의 文件가이드와 代码이전에 주의하세요.").text, "앞의 파일가이드와 코드이전에 주의하세요.");
+  assert.equal(sanitize("이 按钮이나 저 代码이나 같습니다.").text, "이 버튼이나 저 코드이나 같습니다.");
+});
+
+test("로 and 으로 follow the final consonant of the replacement", () => {
+  assert.equal(sanitize("새 文件으로 바꾸고 설정을 修改로 표시합니다.").text,
+    "새 파일로 바꾸고 설정을 수정으로 표시합니다.");
+});
+
+test("a bracket earlier on the line does not protect a later span", () => {
+  assert.equal(sanitize("참고(1)에서 (修改)가 발생했습니다.").text, "참고(1)에서 (수정)가 발생했습니다.");
+  assert.equal(sanitize("개항(開港) 이후 (使用)를 확인하세요.").text, "개항(開港) 이후 (사용)를 확인하세요.");
+});
+
+test("an adverb keeps its Korean ending and a noun keeps its compound", () => {
+  assert.equal(sanitize("이 방식이 可能합니다. 可能한 선택입니다.").text,
+    "이 방식이 가능합니다. 가능한 선택입니다.");
+  assert.equal(sanitize("完全한 정리와 特别한 조건과 主要한 원인입니다.").text,
+    "완전한 정리와 특별한 조건과 주요한 원인입니다.");
+  assert.equal(sanitize("一般적인 기준과 比较적 단순한 형태입니다.").text,
+    "일반적인 기준과 비교적 단순한 형태입니다.");
+  assert.equal(sanitize("必须적인 요소").text, "필수적인 요소");
+});
+
+test("the traditional spelling of a word needs no entry of its own", () => {
+  assert.equal(sanitize("緩存과 代碼와 服務器와 數據庫와 內存과 錯誤處理입니다.").text,
+    "캐시와 코드와 서버와 데이터베이스와 메모리와 오류처리입니다.");
+});
+
+test("a truncated Korean stem is not offered as a translation", () => {
+  assert.equal(sanitize("문제를 避免해야 합니다.").text, "문제를 회피해야 합니다.");
+});
+
+test("a compound is read as words, and only the unknown root is reported", () => {
+  const split = processText("로그: 缓存管理과 数据迁移과 模块化와 安全性 확인");
+  assert.equal(split.text, "로그: 캐시관리와 데이터천이와 모듈화와 안전성 확인");
+  assert.deepEqual(split.findings, []);
+  // 清理 is in no table, so the half-split keeps 캐시 and reports the root once.
+  const half = processText("로그: 内存清理과 日志清理 확인");
+  assert.equal(half.text, "로그: 메모리청리와 로그청리 확인");
+  assert.deepEqual(half.findings.map(({ kind, text }) => ({ kind, text })), [
+    { kind: "zh-guess", text: "清理" },
+    { kind: "zh-guess", text: "清理" },
+  ]);
+});

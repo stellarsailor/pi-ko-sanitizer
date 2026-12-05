@@ -32,11 +32,6 @@ test("text without Hangul is left alone", () => {
   assert.deepEqual(sanitize(text), { text, count: 0 });
 });
 
-test("more than three matches is a translated sentence, not a leak", () => {
-  const text = "我们 可以 修改 使用 需要";
-  assert.deepEqual(sanitize(text), { text, count: 0 });
-});
-
 test("hanja glosses in Korean prose survive", () => {
   const text = "개항(開港) 이후 채권(債權) 정리";
   assert.deepEqual(sanitize(text), { text, count: 0 });
@@ -48,9 +43,10 @@ test("count matches the number of replaced words", () => {
   assert.equal(result.text, "이 버튼은 버튼, 저건 페이지입니다.");
 });
 
-test("three matches still convert, four stop the whole block", () => {
-  assert.equal(sanitize("按钮 하고 页面 하고 表格").count, 3);
-  assert.deepEqual(sanitize("按钮 页面 表格 菜单"), { text: "按钮 页面 表格 菜单", count: 0 });
+test("every dictionary leak on a Korean line is replaced, however many there are", () => {
+  const result = sanitize("修改하고 使用하고 命令하고 页面하고 按钮하고 表格합니다");
+  assert.equal(result.count, 6);
+  assert.equal(result.text, "수정하고 사용하고 명령하고 페이지하고 버튼하고 테이블합니다");
 });
 
 test("every key is Han-only, at least two characters, and unique", () => {

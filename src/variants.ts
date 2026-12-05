@@ -6,6 +6,12 @@ import { readWordTable } from "./word-data.ts";
 // Source: OpenCC STCharacters.txt (Apache-2.0), see src/data/NOTICE.md.
 const SEP = "\u0001";
 const FORMS = new Map<string, string[]>();
+// Reverse direction, so the whole table can be looked up under one spelling:
+// traditional char -> canonical simplified char.
+const TRAD_TO_SIMP = new Map<string, string>();
+// STCharacters lists two simplified forms for some characters (劃 -> 划, 㓰), and the
+// Extension A form is not what anyone types. Standard BMP ideographs win.
+const BMP = /[\u4e00-\u9fff]/u;
 // A run with many ambiguous characters multiplies into dozens of lookups, so the
 // cap keeps one leak from stalling the pass. An over-long run keeps the direct
 // reading it already had.
@@ -19,12 +25,39 @@ function load(): void {
     for (const row of readWordTable("hanzi-simplified").split("\n")) {
       const [char, values] = row.split("\t");
       if (!char || char.length !== 1 || !values) continue;
-      FORMS.set(char, values.split(SEP));
+      const forms = values.split(SEP).filter((form) => form.length === 1);
+      FORMS.set(char, forms);
+      for (const form of forms) {
+        const seen = TRAD_TO_SIMP.get(form);
+        if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
+      }
     }
   } catch {
     // A missing supplemental table must not drop or delay the reply.
     FORMS.clear();
+    TRAD_TO_SIMP.clear();
   }
+}
+
+/**
+ * One spelling per word, for dictionary lookup.
+ *
+ * The dictionary is written in simplified characters, so a traditional (緩存) or
+ * Japanese-only (関連) spelling of the same word would miss every entry. Mapping
+ * each character to its canonical simplified form first makes all three
+ * spellings land on one key. Character-for-character, so positions in the result
+ * still measure the original text.
+ */
+export function canonicalHan(run: string, shinjitai?: ReadonlyMap<string, string>): string {
+  if (!run) return run;
+  load();
+  if (TRAD_TO_SIMP.size === 0) return run;
+  let out = "";
+  for (const char of run) {
+    const hanja = shinjitai?.get(char) ?? char;
+    out += TRAD_TO_SIMP.get(hanja) ?? hanja;
+  }
+  return out;
 }
 
 /**

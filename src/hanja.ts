@@ -114,7 +114,10 @@ export function readMixedHanja(token: string): { source: string; reading: string
  * read correctly elsewhere is not made worse. A character with no reading at all
  * disqualifies the whole span, because a partial reading would drop a character.
  */
-export function readCharByChar(token: string): string | undefined {
+export function readCharByChar(
+  token: string,
+  options: { wordInitial?: boolean; shinjitai?: ReadonlyMap<string, string> } = {},
+): string | undefined {
   const han = /^\p{Script=Han}+/u.exec(token.normalize("NFC"))?.[0];
   if (!han) return undefined;
   loadHanja();
@@ -123,12 +126,51 @@ export function readCharByChar(token: string): string | undefined {
     buildCharReadings();
   }
   let out = "";
+  let at = 0;
   for (const char of han) {
-    const reading = CHAR_BEST.get(char) ?? traditionalCharacterReading(char) ?? tableCharacterReading(char);
+    const reading = characterReading(char, options.shinjitai);
     if (!reading) return undefined;
-    out += reading;
+    // Dueum is a word-initial rule (盧 reads 로 alone and 노 in 노태우). Applying it
+    // inside a word turned 行列 into 행열 and broke every two-character span.
+    out += at === 0 && (options.wordInitial ?? true) ? dueum(reading) : reading;
+    at++;
   }
   return out;
+}
+
+function characterReading(char: string, shinjitai?: ReadonlyMap<string, string>): string | undefined {
+  const normalized = char.normalize("NFKC");
+  const direct = CHAR_BEST.get(normalized) ?? traditionalCharacterReading(normalized) ?? tableCharacterReading(normalized);
+  if (direct) return direct;
+  // A Japanese-only character form (団) has no entry of its own; its Hanja form
+  // (團) is what the tables hold.
+  const hanja = shinjitai?.get(normalized);
+  return hanja ? CHAR_BEST.get(hanja) ?? traditionalCharacterReading(hanja) ?? tableCharacterReading(hanja) : undefined;
+}
+
+const FINAL_COUNT = 28;
+const INITIAL_BLOCK = 21 * FINAL_COUNT;
+// Vowels that drop the ㄴ/ㄹ of the initial (녀 → 여, 랴 → 야).
+const Y_VOWELS = new Set([2, 6, 7, 12, 17, 20]);
+// Vowels that turn a word-initial ㄹ into ㄴ (라 → 나, 로 → 노).
+const R_VOWELS = new Set([0, 1, 8, 11, 13, 18]);
+
+/**
+ * Word-initial dueum (頭音法則): the first syllable of a Han word cannot start with
+ * ㄹ or ㄴ before a y-vowel, and ㄹ becomes ㄴ before a plain vowel. Same table as
+ * scripts/build-lexicons.py, so a guessed reading matches a table reading.
+ */
+function dueum(reading: string): string {
+  const first = reading[0];
+  const code = (first?.charCodeAt(0) ?? 0) - 0xac00;
+  if (code < 0 || code >= 11172) return reading;
+  const vowel = Math.floor(code / FINAL_COUNT) % 21;
+  let onset = Math.floor(code / INITIAL_BLOCK);
+  if ((onset === 2 || onset === 5) && Y_VOWELS.has(vowel)) onset = 11;
+  else if (onset === 5 && R_VOWELS.has(vowel)) onset = 2;
+  else return reading;
+  const start = 0xac00 + onset * INITIAL_BLOCK + vowel * FINAL_COUNT + (code % FINAL_COUNT);
+  return String.fromCharCode(start) + reading.slice(1);
 }
 
 /**
@@ -185,7 +227,7 @@ function tableCharacterReading(char: string): string | undefined {
 function traditionalCharacterReading(char: string): string | undefined {
   let found: string | undefined;
   for (const form of traditionalForms(char)) {
-    const reading = CHAR_BEST.get(form);
+    const reading = CHAR_BEST.get(form) ?? tableCharacterReading(form);
     if (!reading) continue;
     if (found && found !== reading) return undefined;
     found = reading;
