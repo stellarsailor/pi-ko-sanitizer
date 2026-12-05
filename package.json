@@ -38,7 +38,8 @@
   },
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "leaks": "node scripts/harvest-leaks.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
