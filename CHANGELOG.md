@@ -1,29 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-06
 
 - A Korean word right after a Han span keeps its boundary. Only the first character of the following Hangul was inspected, so `数据이다` came out as 데이터가다 and `修改가능합니다` as 수정이능합니다. The whole Hangul tail now has to match a particle entry, so 이다, 이에요, 가능합니다 and 가이드 are left alone while a real particle is still repaired. 로/으로 also follows the final consonant of the replacement now (파일로, 수정으로, 모듈로).
 - The Hanja gloss check reads only the two characters before a Han span. A bracket earlier on the line (참고(1)) no longer protects a Han span later on the same line, which used to leave Han characters on screen.
 - The dictionary is split into nouns and phrases. An adverb is replaced only as a whole span, so `可能한` reads 가능한 instead of 아마한, `完全한` reads 완전한, and `一般情况` is no longer 일반적으로상황. A noun still joins the words around it.
+- A phrase no longer rides on a span attached to a Korean word: `特别이에요` reads 특별이에요, not 특히이에요, and `必须이수` reads 필수이수, not 반드시이수. True nominals moved to the noun table (我们, 什么, 是否, 贵公司, 上周, …), so they take 的 and Korean particles and copulas like any noun (我们的 목표 → 우리의 목표, 성공 是否입니다 → 성공 여부입니다).
+- Dictionary lookups fold Japanese-only character forms too: 関於 and 対於 reach the 关于/对于 entries and 経常 reaches 经常, so a shinjitai spelling cannot dodge the table.
 - One entry per word: every character is mapped to its canonical simplified form before lookup, so a traditional or Japanese-only spelling reaches the same entry (緩存 → 캐시, 代碼 → 코드, 服務器 → 서버, 數據庫 → 데이터베이스, 錯誤處理 → 오류처리). The 46 traditional keys that only duplicated an existing entry are gone, so the spellings cannot drift apart.
 - A compound is read as the words it is made of, and only the unknown half is reported: `缓存管理` reads 캐시관리 with nothing flagged, `内存清理` reads 메모리청리 and reports 清理. One unknown root converges across every compound it appears in instead of adding an entry per compound.
+- Compound splitting reads the span as written: traditional characters survive it (數據機上 → 데이터기상, 數據乾涸 → 데이터건학), and a guessed prefix takes the word-initial dueum (路由配置 → 노유설정).
 - Character readings apply word-initial dueum (盧武鉉 → 노무현, 羅氏 → 나씨) and stay out of the middle of a word (行列 → 행열), so no surname needs an entry of its own. NFKC and the Japanese character map are consulted before the single-character table.
 - Two entries whose Korean was a truncated stem were corrected: 避免 → 회피 and 应该 → 마땅히.
-- Entries that came from one private session are out of the package. Personal names belong in `~/.pi/agent/ko-sanitizer-lexicon.json`; the extension reads it once at startup and ignores a missing or broken file.
-- The diagnostic log is created `0600` inside a `0700` directory, and an existing `0644` log is corrected on the next write: the `mode` option only applies when the file is created.
-- `npm run leaks` defaults to `--min 2` again. The half-split converges compounds onto one root, so the repeat count now separates a real word from a name or a quotation.
+- Spans mined from this machine's own session files (487 Korean replies) were added as nouns and phrases where a Korean writer types them: 身子 → 몸, 的看法 → 견해, 下一步 → 다음 단계, 以内 → 이내, plus 定居, 实际操作 and the halves and whole compounds a local model wrote whole (处理, 审查, 系统架构, 数据仓库, 部署脚本, …). Conjugated forms stay out.
+- Personal names that came from one private session are out of the package. Personal names belong in `~/.pi/agent/ko-sanitizer-lexicon.json`; the extension reads it once at startup, ignores a missing or broken file, and skips an entry with an empty key.
+- A leak harvest loop: `npm run leaks` reads the diagnostic log and lists every span worth adding, most frequent first. The default `--min 2` separates a real word from a name or a quotation, because the half-split converges compounds onto one root; `--min 1` still offers the tail. The known check folds traditional and Japanese-only spellings (緩存, 數據), so older logs are not offered again. Raw spans need `PI_KO_SANITIZER_LOG_TEXT=1`, and its redaction path now has a test.
+- Decided against banning Han tokens at decode time (a grammar or token mask on the model server). Measured on the local gateway it would remove the leak class outright, but the mask covers the whole generation, so it also blocks Chinese inside code, tool-call arguments and a translation the user asked for. The reply pass stays the only mechanism; the README records the decision.
+- The diagnostic log is created `0600` inside a `0700` directory, and an existing `0644` log is corrected on the next write: the `mode` option only applies when the file is created. A rotated log is set to `0600` as well.
+- Corrected the README and CHANGELOG: 丢 does have a reading in the single-character table (주), so the "stays in Chinese" case is a character missing from both tables, not a specific example.
 - Two dead tests removed: they asserted a rule that no longer exists and passed only because their input had no Hangul.
 
 ## 0.1.6 - 2026-12-04
-
-- Mined this machine's own session files (487 Korean replies from 2026-12-01, four models: deepseek-flash, Qwen4-35B-A3B, Qwen3.8-27B-Uncensored, Qwen3.8-Flash). Ten entries came out of it: 身子 → 몸, 的看法 → 견해, 下一步 → 다음 단계, 以内 → 이내, and seven Japanese proper names that arrive in Hanja with no kana (禰豆子 → 네즈코, 炭治郎 → 탄지로, 鱗滝左近次 → 우로코다키 사네미), which the character reading turned into Chinese-style names. Everything else that stayed in Han after the pass was inside a code span, a fence, or a Japanese quotation, which is by design.
-
-- Decided against banning Han tokens at decode time (a grammar or token mask on the model server). Measured on the local gateway it would remove the leak class outright, but the mask covers the whole generation, so it also blocks Chinese inside code, tool-call arguments and a translation the user asked for. The reply pass stays the only mechanism; the README records the decision.
-- A leak harvest loop: `npm run leaks` reads the diagnostic log and lists every span worth adding, most frequent first. A single occurrence is still offered: a one-off is usually a name, and a character reading turns a Japanese name into a Chinese-style one (喜多 would read 희다). `--min N` hides the tail when the list gets long. Raw spans need `PI_KO_SANITIZER_LOG_TEXT=1`, and its redaction path now has a test.
-
-- A Chinese compound is now read as the words it is made of before any single-character reading: 业务流程 is 업무 + 절차, 错误处理 is 오류 + 처리, 代码审查 is 코드 + 검토. Reading the whole run as one unit gave literal Sino-Korean coinages no Korean writer types (업무류정, 착오처리, 대마심사), and a compound whose halves were in no curated entry fell all the way to the character fallback (계통가구, 내존점용). A whole-run word reading is now the fallback instead of the first choice.
-- 19 more curated entries for the halves and whole compounds a local model actually wrote: 处理, 审查, 过期, 控制, 用例, 业务, plus 系统架构, 内存占用, 权限管理, 接口协议, 数据仓库, 部署脚本 and their traditional spellings.
-- Corrected the README and CHANGELOG: 丢 does have a reading in the single-character table (주), so the "stays in Chinese" case is a character missing from both tables, not a specific example.
 
 - The model correction step is removed, together with `src/rewrite.ts` and its four test files. Reading a span character by character leaves nothing for a model to decide, so the step could only cost a provider round trip: the request covered the whole text part, not just the leak, and every reply that hit it paid a second model call. The dictionary pass is now the only pass. `PI_KO_SANITIZER_LLM`, `PI_KO_SANITIZER_LLM_TIMEOUT` and `PI_KO_SANITIZER_VERIFY` are gone, and `/zh-ko` reports replaced and flagged only.
 - `candidates()` and `protectedMask()` were the model step's inputs and are gone too. A span no table can read is still logged as `zh-unknown` or `ja-kana`.
@@ -31,7 +28,7 @@
 - This replaces the old rule that an unreadable or ambiguous span was only reported and left in Chinese. Reading the span is the goal, not reporting it.
 - A span a postposition follows is now read too, so a Chinese proper name arrives in Hangul (广州市처럼 → 광주시처럼).
 - Hanja glosses (개명(改名)), middle-dot citation lists (調사·연結), terms the user asked about, code, and URLs keep their characters, as before. The guards are now also applied per run, because a run is only part of a gloss and a protected term.
-- A character with no reading in either table is the only case that stays in Chinese, and that span is reported as `zh-unknown`.
+- A character with no reading in the table at all (丢 has none) is the only case that stays in Chinese, and that span is reported as `zh-unknown`.
 - New table `src/data/hanja-chars.tsv.gz` (27,540 rows, 101 KB) from the same pinned libhangul snapshot: the one-character entries the word table drops, so a character the 236k words never spell (概, 丢) still has a reading. Built by `scripts/build-hanja-chars.py`, which checks the pinned hash. A simplified character with no entry of its own is then read through its traditional forms and then through this table.
 - A whole Han sentence and a line with more than twelve distinct replacements used to be skipped as translated text (`foreign-line`, `cap-trip`). Both now read, because a reply with no Han characters is the goal; the kinds are gone from the diagnostic log and the tests assert the reading instead. Awkward Korean from a machine-translated sentence is louder than a silent Chinese pass-through.
 
