@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6 - 2026-12-04
 
 - A Korean word right after a Han span keeps its boundary. Only the first character of the following Hangul was inspected, so `数据이다` came out as 데이터가다 and `修改가능합니다` as 수정이능합니다. The whole Hangul tail now has to match a particle entry, so 이다, 이에요, 가능합니다 and 가이드 are left alone while a real particle is still repaired. 로/으로 also follows the final consonant of the replacement now (파일로, 수정으로, 모듈로).
 - The Hanja gloss check reads only the two characters before a Han span. A bracket earlier on the line (참고(1)) no longer protects a Han span later on the same line, which used to leave Han characters on screen.
