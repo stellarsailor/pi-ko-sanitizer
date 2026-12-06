@@ -120,6 +120,69 @@ test("a truncated Korean stem is not offered as a translation", () => {
   assert.equal(sanitize("문제를 避免해야 합니다.").text, "문제를 회피해야 합니다.");
 });
 
+test("a phrase attached to a Korean ending is read from the word table, and a nominal keeps 的", () => {
+  // An adverb must not ride on a span that a Korean word follows: the word-table
+  // reading wins (특별, 일반, 주요), not the phrase (특히, 일반적으로, 주로).
+  assert.equal(sanitize("방식이 特别이에요.").text, "방식이 특별이에요.");
+  assert.equal(sanitize("원인이 一般이지만 괜찮습니다.").text, "원인이 일반이지만 괜찮습니다.");
+  assert.equal(sanitize("이유가 主要이므로 중요합니다.").text, "이유가 주요이므로 중요합니다.");
+  assert.equal(sanitize("完全이해가 필요합니다.").text, "완전이해가 필요합니다.");
+  assert.equal(sanitize("必须이수 과목입니다.").text, "필수이수 과목입니다.");
+  assert.equal(sanitize("실행可能 파일입니다.").text, "실행가능 파일입니다.");
+  assert.equal(sanitize("불完全 상태입니다.").text, "불완전 상태입니다.");
+  assert.equal(sanitize("비一般 사례입니다.").text, "비일반 사례입니다.");
+  // True nominals live in the noun table, so 的 and Korean particles attach.
+  assert.equal(sanitize("我们的 목표와 他们的 의견과 这里的 분위기입니다.").text,
+    "우리의 목표와 그들의 의견과 여기의 분위기입니다.");
+  assert.equal(sanitize("원인이 什么입니까? 문제가 什么인가요?").text,
+    "원인이 무엇입니까? 문제가 무엇인가요?");
+  assert.equal(sanitize("성공 是否입니다.").text, "성공 여부입니다.");
+  assert.equal(sanitize("이것은 用户的看法입니다.").text, "이것은 사용자의견해입니다.");
+  // An adverb from the phrase table must not join a noun inside a compound.
+  assert.equal(sanitize("이것은 一般情况입니다.").text, "이것은 일반상황입니다.");
+  assert.equal(sanitize("그것이 主要原因입니다.").text, "그것이 주요원인입니다.");
+  assert.equal(sanitize("여기는 特别注意가 필요합니다.").text, "여기는 특별주의가 필요합니다.");
+  assert.equal(sanitize("그 문제를 完全解决했습니다.").text, "그 문제를 완전해결했습니다.");
+  assert.equal(sanitize("결국 必须条件이 됩니다.").text, "결국 필수조건이 됩니다.");
+});
+
+test("a shinjitai lookup reaches the same entry as the dictionary spelling", () => {
+  assert.equal(sanitize("関於 이 문제와 対於 저 문제").text, "관해 이 문제와 대해 저 문제");
+  assert.equal(sanitize("経常 발생하는 현상").text, "자주 발생하는 현상");
+  assert.equal(sanitize("変更前 설정을 확인하세요.").text, "변경 전 설정을 확인하세요.");
+  // A name registered for one spelling is found under all of them.
+  const extraLexicon = [["桜木", "사쿠라기"]];
+  assert.equal(processText("桜木과 櫻木과 樱木 이야기", { extraLexicon }).text,
+    "사쿠라기와 사쿠라기와 사쿠라기 이야기");
+});
+
+test("compound splitting keeps the traditional characters it reads", () => {
+  // Canonicalizing the run before splitting turned 機上 (기상) into 机上 (궤상).
+  const whole = processText("결과: 數據機上 처리");
+  assert.equal(whole.text, "결과: 데이터기상 처리");
+  assert.deepEqual(whole.findings, []);
+  const hanja = processText("결과: 代碼鬪爭 발생");
+  assert.equal(hanja.text, "결과: 코드투쟁 발생");
+  assert.deepEqual(hanja.findings, []);
+  // The guessed half keeps its original spelling in the report.
+  const dried = processText("결과: 數據乾涸 현상");
+  assert.equal(dried.text, "결과: 데이터건학 현상");
+  assert.deepEqual(dried.findings.map(({ kind, text }) => ({ kind, text })), [
+    { kind: "zh-guess", text: "乾涸" },
+  ]);
+  const desk = processText("결과: 內存檯面 확인");
+  assert.equal(desk.text, "결과: 메모리대면 확인");
+  assert.deepEqual(desk.findings.map(({ kind, text }) => ({ kind, text })), [
+    { kind: "zh-guess", text: "檯面" },
+  ]);
+});
+
+test("a guessed prefix of a compound takes the word-initial dueum", () => {
+  assert.equal(sanitize("성능: 路由配置 확인").text, "성능: 노유설정 확인");
+  assert.equal(sanitize("성능: 乱码问题 확인").text, "성능: 난마문제 확인");
+  assert.equal(sanitize("성능: 离线缓存 확인").text, "성능: 이선캐시 확인");
+});
+
 test("a compound is read as words, and only the unknown root is reported", () => {
   const split = processText("로그: 缓存管理과 数据迁移과 模块化와 安全性 확인");
   assert.equal(split.text, "로그: 캐시관리와 데이터천이와 모듈화와 안전성 확인");

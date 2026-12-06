@@ -25,6 +25,24 @@ test("ignores records without text and kinds nothing can be added for", () => {
   assert.deepEqual(rows, []);
 });
 
+test("a traditional or shinjitai spelling of a known word is known", () => {
+  // Older logs can hold 緩存 or 數據, and the canonical key is what the table has.
+  const rows = harvest([
+    line({
+      msg: "findings",
+      findings: [
+        { kind: "zh-unknown", text: "緩存" },
+        { kind: "zh-unknown", text: "數據" },
+        { kind: "zh-unknown", text: "没有" },
+      ],
+    }),
+  ]);
+  const known = new Map(rows.map(({ text, known }) => [text, known]));
+  assert.equal(known.get("緩存"), true);
+  assert.equal(known.get("數據"), true);
+  assert.equal(known.get("没有"), false);
+});
+
 test("keeps guesses so a wrong reading can be reviewed", () => {
   const rows = harvest([line({ msg: "findings", findings: [{ kind: "zh-guess", text: "造字" }] })]);
   assert.deepEqual(rows.map(({ kind, text, count }) => [kind, text, count]), [["zh-guess", "造字", 1]]);

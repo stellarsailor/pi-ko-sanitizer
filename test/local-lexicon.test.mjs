@@ -28,4 +28,7 @@ test("the local names file is read when present, and a broken one is ignored", (
   assert.deepEqual(read(home), [["山田太郎", "야마다 타로"], ["田中花子", "다나카 하나코"]]);
   writeFileSync(file, "{not json");
   assert.equal(read(home), null);
+  // An entry with an empty key is not a name; it is skipped, not read.
+  writeFileSync(file, JSON.stringify({ "": "ignored", 山田太郎: "야마다 타로" }));
+  assert.deepEqual(read(home), [["山田太郎", "야마다 타로"]]);
 });

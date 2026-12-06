@@ -55,7 +55,13 @@ let logModeSet = false;
 function log(record: Record<string, unknown>) {
   const line = JSON.stringify(safe(record));
   try {
-    if (statSync(LOG).size > MAX_LOG) renameSync(LOG, `${LOG}.1`);
+    if (statSync(LOG).size > MAX_LOG) {
+      renameSync(LOG, `${LOG}.1`);
+      // The rotated file inherits the old mode, so tighten it here and re-apply
+      // 0600 to the newly created log below.
+      try { chmodSync(`${LOG}.1`, 0o600); } catch { /* no POSIX modes */ }
+      logModeSet = false;
+    }
     appendFileSync(LOG, `${line}\n`, { mode: 0o600 });
   } catch {
     try {
@@ -84,7 +90,8 @@ export function localLexicon(): ReadonlyArray<readonly [string, string]> | undef
     const entries = Array.isArray(raw) ? raw : Object.entries(raw as Record<string, unknown>);
     const pairs = entries.filter(
       (entry): entry is [string, string] => Array.isArray(entry) && entry.length === 2
-        && typeof entry[0] === "string" && typeof entry[1] === "string",
+        && typeof entry[0] === "string" && typeof entry[1] === "string"
+        && entry[0].trim().length > 0 && entry[1].length > 0,
     );
     return pairs.length ? pairs : undefined;
   } catch {

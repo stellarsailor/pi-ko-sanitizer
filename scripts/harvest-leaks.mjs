@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { LEXICON, JAPANESE_LEAKS } from "../src/lexicon.ts";
+import { LEXICON, JAPANESE_LEAKS, SHINJITAI } from "../src/lexicon.ts";
+import { canonicalHan } from "../src/variants.ts";
 
 const LOG = join(homedir(), ".pi", "agent", "logs", "ko-sanitizer-diag.jsonl");
 // zh-guess was rewritten from character readings: still worth reviewing, because
@@ -33,11 +34,17 @@ export function harvest(lines) {
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
-  const known = new Set([...LEXICON.map(([key]) => key), ...JAPANESE_LEAKS.map(([key]) => key)]);
+  // Older logs can hold traditional or Japanese-only spellings (緩存, 數據), so
+  // both sides are canonicalized before the known check.
+  const shinjitaiMap = new Map(SHINJITAI);
+  const known = new Set([
+    ...LEXICON.map(([key]) => canonicalHan(key, shinjitaiMap)),
+    ...JAPANESE_LEAKS.map(([key]) => canonicalHan(key, shinjitaiMap)),
+  ]);
   return [...counts]
     .map(([key, count]) => {
       const [kind, text] = key.split("\t");
-      return { kind, text, count, known: known.has(text) };
+      return { kind, text, count, known: known.has(canonicalHan(text, shinjitaiMap)) };
     })
     .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
     .map((row) => ({ ...row, spans: withText }));
@@ -75,5 +82,5 @@ if (import.meta.main) {
     console.log(`${String(row.count).padStart(3)}  ${row.kind.padEnd(12)} ${row.text}`);
   }
   const rare = rows.filter((row) => !row.known && row.count < min).length;
-  if (rare) console.log(`\n${min}회 미만인 ${rare}종은 건너뛰었습니다(--min 없이 실행하면 전부 나옵니다).`);
+  if (rare) console.log(`\n${min}회 미만인 ${rare}종은 건너뛰었습니다(--min 1로 실행하면 전부 나옵니다).`);
 }

@@ -87,12 +87,17 @@ interface Matcher {
   buckets: Map<string, Array<readonly [string, string]>>;
 }
 
+const SHINJITAI_MAP = new Map(SHINJITAI);
+// One character class for the whole table, built once. Every key is a Han
+// character, so none needs escaping inside the class.
+const SHINJITAI_ANY = new RegExp(`[${[...SHINJITAI_MAP.keys()].join("")}]`, "u");
+
 // Keys are registered under their canonical simplified spelling, so 緩存, 関連 and
 // 缓存 are one entry instead of three.
 function matcher(entries: ReadonlyArray<readonly [string, string]>): Matcher {
   const map = new Map<string, string>();
   for (const [key, value] of entries) {
-    const canonical = canonicalHan(key);
+    const canonical = canonicalHan(key, SHINJITAI_MAP);
     if (!map.has(canonical)) map.set(canonical, value);
   }
   const buckets = new Map<string, Array<readonly [string, string]>>();
@@ -118,10 +123,6 @@ const NOUNS = matcher(NOUN_LEXICON);
 const PHRASES = matcher(PHRASE_LEXICON);
 const JA = matcher(JAPANESE_LEAKS);
 const KANA_MAP = new Map(KANA_READINGS);
-const SHINJITAI_MAP = new Map(SHINJITAI);
-// One character class for the whole table, built once. Every key is a Han
-// character, so none needs escaping inside the class.
-const SHINJITAI_ANY = new RegExp(`[${[...SHINJITAI_MAP.keys()].join("")}]`, "u");
 
 // The user's local names file, injected as plain data: the core never reads a file.
 let extraSource: unknown;
@@ -207,7 +208,7 @@ export function kanaTail(run: string, prev: string, after: string): { text: stri
 // 的 們 are possessive/plural and safe after any noun; 是 (copula) is only safe
 // after a time adverb, where the Korean is reliably `는`.
 const NOUN_SUFFIX: ReadonlyArray<readonly [string, string]> = [["的", "의"], ["們", "들"], ["们", "들"]];
-const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", "之前", "之后", "以后"].map((adverb) => canonicalHan(adverb)));
+const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", "之前", "之后", "以后"].map((adverb) => canonicalHan(adverb, SHINJITAI_MAP)));
 
 /**
  * Cover the whole span with dictionary words, longest first.
@@ -216,7 +217,7 @@ const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", 
  * we cannot fully read is a span we do not touch.
  */
 function cover(run: string, m: Matcher): string | null {
-  const text = canonicalHan(run);
+  const text = canonicalHan(run, SHINJITAI_MAP);
   let out = "";
   let last = "";
   for (let at = 0; at < text.length; ) {
@@ -236,15 +237,22 @@ function cover(run: string, m: Matcher): string | null {
   return out;
 }
 
+// Korean particles and postpositions as whole tokens only. 하고 is left out on
+// purpose: it is also a verb ending, so 完全하고 is a word plus an ending, never
+// a word plus a particle.
+const EXACT_POSTPOS = /^(?:처럼|보다|마다|조차|마저|부터|까지|이나|이라|으로|에서|에서는|에서도|에게|에게서|라고|라는|라서|라며|이랑|와의|과의|와는|과는|와도|과도|와만|과만|으로서|으로써|으로부터|으로는|으로도|으로만|로서|로써|로부터|로는|로도|로만|이|가|을|를|은|는|의|에|도|만|께|와|과|로)$/u;
+
 /**
  * A phrase is only ever a whole span. An adverb inside a longer run is not one
- * (一般情况 is not 일반적으로상황), and a run followed by a Korean ending is read by
- * the token pass instead (可能합니다 reads 가능합니다, not 아마합니다).
+ * (一般情况 is not 일반적으로상황), and a run attached to a Korean word is read by
+ * the token pass instead (可能합니다 reads 가능합니다, not 아마합니다) whenever the
+ * word tables can read it. An exact particle after the run is a real boundary.
  */
-function matchPhrase(run: string, after: string): string | null {
-  const tail = /^[가-힣]+/u.exec(after)?.[0];
-  if (tail && !POSTPOS.test(tail)) return null;
-  const text = canonicalHan(run);
+function matchPhrase(run: string, prev: string, after: string, nouns: Matcher): string | null {
+  const tail = /^[가-힣]+/u.exec(after)?.[0] ?? "";
+  const attachedToWord = HANGUL.test(prev) || (tail !== "" && !EXACT_POSTPOS.test(tail));
+  if (attachedToWord && (readMixedVariant(run) || readShinjitai(run, nouns))) return null;
+  const text = canonicalHan(run, SHINJITAI_MAP);
   const phrase = PHRASES.map.get(text);
   if (phrase) return phrase;
   // 目前是 → 현재는: a time adverb is the one noun a copula may follow.
@@ -259,8 +267,8 @@ function matchPhrase(run: string, after: string): string | null {
 // 业务 + 流程), so reading the run as one unit and falling straight to single
 // characters turned a readable compound into nonsense (업무류정). Longest known
 // word first, curated word before Hanja reading, and every position must read.
-// A whole-run table reading is the fallback, not the first choice: for a compound
-// it yields a literal Sino-Korean coinage that no Korean writer would type.
+// The whole-run word-table lookup runs before any splitting, so a genuine Korean
+// Hanja compound (시행착오, 도서목록, 안전성) keeps its table reading.
 const MAX_SEGMENT = 8;
 // One-character noun suffixes a Chinese compound may end with.
 const NOUN_TAIL = new Map([["化", "화"], ["性", "성"]]);
@@ -269,23 +277,25 @@ function knownNoun(segment: string, nouns: Matcher): string | null {
   return cover(segment, nouns) ?? readShinjitai(segment, nouns) ?? readMixedVariant(segment)?.reading ?? null;
 }
 
+// Slices keep the original characters: cover() canonicalizes internally, and
+// canonicalizing the whole run up front would hide traditional forms (鬥, 檯)
+// from readMixedVariant and readCharByChar.
 function readSegments(run: string, nouns: Matcher): string | null {
-  const text = canonicalHan(run);
-  if (text.length < 3 || text.length > MAX_SEGMENT) return null;
-  const suffix = NOUN_TAIL.get(text[text.length - 1]);
+  if (run.length < 3 || run.length > MAX_SEGMENT) return null;
+  const suffix = NOUN_TAIL.get(run[run.length - 1]);
   if (suffix) {
-    const head = knownNoun(text.slice(0, -1), nouns);
+    const head = knownNoun(run.slice(0, -1), nouns);
     if (head) return head + suffix;
   }
-  if (text.length < 4) return null;
+  if (run.length < 4) return null;
   const memo = new Map<number, string | null>();
   const read = (at: number): string | null => {
-    if (at === text.length) return "";
+    if (at === run.length) return "";
     const cached = memo.get(at);
     if (cached !== undefined) return cached;
     let out: string | null = null;
-    for (let len = Math.min(MAX_SEGMENT, text.length - at); len >= 2 && out === null; len--) {
-      const head = knownNoun(text.slice(at, at + len), nouns);
+    for (let len = Math.min(MAX_SEGMENT, run.length - at); len >= 2 && out === null; len--) {
+      const head = knownNoun(run.slice(at, at + len), nouns);
       if (!head) continue;
       const rest = read(at + len);
       if (rest === null) continue;
@@ -303,20 +313,21 @@ function readSegments(run: string, nouns: Matcher): string | null {
  * report names 清理 and not the whole span, and the same unknown root converges
  * across every compound it appears in (缓存清理, 内存清理, 日志清理).
  */
-function readPartialCompound(run: string, nouns: Matcher): { reading: string; guess: string } | null {
-  const text = canonicalHan(run);
-  if (text.length < 4 || text.length > MAX_SEGMENT) return null;
-  const guessRead = (span: string) => readCharByChar(span, { wordInitial: false, shinjitai: SHINJITAI_MAP });
-  for (let len = text.length - 2; len >= 2; len--) {
-    const head = knownNoun(text.slice(0, len), nouns);
+// Slices keep the original characters, like readSegments. wordInitial applies
+// to the prefix only: a guessed first half starts a word (路由 → 노유), a guessed
+// tail sits inside one (乾涸 → 건학).
+function readPartialCompound(run: string, nouns: Matcher, wordInitial: boolean): { reading: string; guess: string } | null {
+  if (run.length < 4 || run.length > MAX_SEGMENT) return null;
+  for (let len = run.length - 2; len >= 2; len--) {
+    const head = knownNoun(run.slice(0, len), nouns);
     if (head) {
-      const tail = guessRead(text.slice(len));
+      const tail = readCharByChar(run.slice(len), { wordInitial: false, shinjitai: SHINJITAI_MAP });
       if (tail) return { reading: head + tail, guess: run.slice(len) };
       continue;
     }
-    const guessed = guessRead(text.slice(0, len));
+    const guessed = readCharByChar(run.slice(0, len), { wordInitial, shinjitai: SHINJITAI_MAP });
     if (!guessed) continue;
-    const rest = knownNoun(text.slice(len), nouns);
+    const rest = knownNoun(run.slice(len), nouns);
     if (rest) return { reading: guessed + rest, guess: run.slice(0, len) };
   }
   return null;
@@ -604,7 +615,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       // whose literal reading of a compound is a coinage nobody types (대마심사).
       // A cited name list (青石·白霧·長風) is out of reach either way.
       const korean =
-        (isJapanese ? cover(run, JA) : matchPhrase(run, after) ?? cover(run, nouns)) ??
+        (isJapanese ? cover(run, JA) : matchPhrase(run, prev, after, nouns) ?? cover(run, nouns)) ??
         readShinjitai(run, nouns) ??
         (isJapanese || cited(line, at, run.length) ? null : readMixedVariant(run)?.reading ?? null);
       if (!korean) {
@@ -637,13 +648,13 @@ export function processText(text: string, options: ProcessOptions = {}): Process
           const split = readSegments(run, nouns);
           if (split) guessed = split;
           else {
-            const partial = readPartialCompound(run, nouns);
+            const partial = readPartialCompound(run, nouns, !HANGUL.test(prev));
             if (partial) {
               guessed = partial.reading;
               guessSpan = partial.guess;
             } else {
-              guessed = readMixedHanja(run)?.reading
-                ?? readCharByChar(run, { wordInitial: !HANGUL.test(prev), shinjitai: SHINJITAI_MAP });
+              // readMixedVariant already ran in the reading chain above.
+              guessed = readCharByChar(run, { wordInitial: !HANGUL.test(prev), shinjitai: SHINJITAI_MAP });
               if (guessed) guessSpan = run;
             }
           }

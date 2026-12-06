@@ -115,15 +115,12 @@ export const NOUN_LEXICON: ReadonlyArray<readonly [string, string]> = [
   ["接口协议", "인터페이스 프로토콜"], ["性能指标", "성능 지표"],
   ["部署脚本", "배포 스크립트"], ["数据仓库", "데이터 저장소"],
   ["会议记录", "회의 기록"], ["业务流程", "업무 절차"], ["测试用例", "테스트 케이스"],
-  // Spans mined from this machine's session files (2026-12-04), each seen twice or
-  // more inside a Korean reply. A single occurrence stays out: it is usually a name
-  // or a quote, and the character reading already keeps the Han off the screen.
-  ["身子", "몸"], ["的看法", "견해"], ["下一步", "다음 단계"], ["以内", "이내"],
-  // Single occurrences from the same scan. A name still has to be in the table:
-  // the character reading turns a name into a word nobody writes, so a count of
-  // one is not a reason to leave it out. Only words that sit
-  // where a noun sits belong here: a conjugated form is inserted wherever the span
-  // was, so 想知道 as 알고 싶다 produced broken sentences elsewhere in the reply.
+  // Spans mined from this machine's session files (2026-12-04) and the diagnostic
+  // log. Only words that sit where a noun sits belong here: a conjugated form is
+  // inserted wherever the span was, so 想知道 as 알고 싶다 produced broken sentences
+  // elsewhere in the reply. Personal names belong in the user's local
+  // ~/.pi/agent/ko-sanitizer-lexicon.json, not in the published table.
+  ["身子", "몸"], ["下一步", "다음 단계"], ["以内", "이내"],
   ["定居", "정착"], ["实际操作", "실제 조작"],
   ["深度风险分析", "심층 위험 분석"], ["评委", "심사위원"], ["话题", "화제"],
   ["生产", "생산"], ["目視", "목시"],
@@ -145,11 +142,19 @@ export const NOUN_LEXICON: ReadonlyArray<readonly [string, string]> = [
   ["資訊", "정보"], ["專案", "프로젝트"], ["訊息", "메시지"], ["強度", "강도"],
   ["洩漏", "유출"], ["鄰近", "인접"], ["関連", "관련"], ["笔记本电脑", "노트북"],
   ["报警", "신고"],
+  // Pronouns, demonstratives and measured noun phrases: true nominals, so they
+  // take 的 and Korean particles and copulas like any noun (我们的 목표, 성공 是否입니다).
+  ["我们", "우리"], ["你们", "여러분"], ["他们", "그들"], ["这里", "여기"],
+  ["那里", "거기"], ["什么", "무엇"], ["这些", "이것들"], ["那些", "그것들"],
+  ["这边", "이쪽"], ["这时", "이때"], ["这一步", "이 단계"], ["这一段", "이 부분"],
+  ["这段话", "이 문장"], ["这个名字", "이 이름"], ["这台", "이 기기"],
+  ["本次会议", "이번 회의"], ["具体时间", "구체적인 시간"], ["贵公司", "귀사"],
+  ["上周", "지난주"], ["是否", "여부"], ["两步", "두 단계"], ["一项", "한 항목"],
+  ["两类", "두 가지"], ["变更前", "변경 전"],
 ];
 
 export const PHRASE_LEXICON: ReadonlyArray<readonly [string, string]> = [
   // honorifics and polite formulas
-  ["本次会议", "이번 회의"], ["具体时间", "구체적인 시간"], ["贵公司", "귀사"],
   ["您的", "귀하의"], ["为您", "위해"], ["请问", "실례지만"], ["感谢您", "감사합니다"],
   ["谢谢", "감사합니다"], ["欢迎您", "환영합니다"], ["麻烦您", "번거롭지만"],
   ["辛苦", "수고"], ["请问您", "여쭙겠습니다"],
@@ -157,14 +162,11 @@ export const PHRASE_LEXICON: ReadonlyArray<readonly [string, string]> = [
   ["是这样的", "이렇습니다"], ["请注意", "주의하세요"],
 
   // pronouns and demonstratives
-  ["这个", "이"], ["那个", "그"], ["这些", "이것들"], ["那些", "그것들"],
-  ["我们", "우리"], ["你们", "여러분"], ["他们", "그들"], ["这里", "여기"],
-  ["那里", "거기"], ["这样", "이렇게"], ["那样", "그렇게"], ["什么", "무엇"],
+  ["这个", "이"], ["那个", "그"],
+  ["这样", "이렇게"], ["那样", "그렇게"],
   ["怎么", "어떻게"], ["为什么", "왜"], ["哪个", "어느"], ["同一个", "같은"],
   ["哪一个", "어느"], ["某个", "어떤"], ["何种", "어떤"], ["这类", "이런"],
-  ["这边", "이쪽"], ["这时", "이때"], ["这一步", "이 단계"], ["这一段", "이 부분"],
- ["这段话", "이 문장"], ["这个名字", "이 이름"],
-  ["这台", "이 기기"], ["这就是", "이것이"], ["内容是", "내용은"],
+  ["这就是", "이것이"], ["内容是", "내용은"],
   ["用户在", "사용자가"], ["理由是", "이유는"], ["最常见", "가장 흔한"],
 
   // connectives and logical links
@@ -195,16 +197,15 @@ export const PHRASE_LEXICON: ReadonlyArray<readonly [string, string]> = [
   ["经典的", "고전적인"], ["推荐的", "추천한"], ["扩展的", "확장된"],
   ["有意义的", "의미 있는"], ["加工的", "가공된"], ["旧的", "오래된"],
   ["剩下的", "남은"], ["正确地", "정확히"], ["干干净净", "깔끔하게"],
-  ["看得见", "보이는"], ["没人", "아무도"],
+  ["看得见", "보이는"], ["没人", "아무도"], ["的看法", "견해"],
   ["成功后", "성공 후"], ["短期内", "단기간에"],
   ["先看", "먼저 확인"], ["看一眼", "한번 확인"], ["跳转到", "이동"],
   ["理解为", "이해"], ["慎用", "신중히 사용"], ["找准", "정확히 파악"],
   ["紧跟", "바로 뒤따르는"], ["极低", "매우 낮은"], ["极简", "미니멀"],
-  ["两步", "두 단계"], ["一项", "한 항목"], ["两类", "두 가지"],
 ["不支持", "지원하지 않음"],
   ["仍未公开", "아직 공개되지 않음"], ["只用", "오직"], ["上一", "지난"],
-  ["下一个", "다음"], ["是否", "여부"], ["不同", "다른"], ["可见", "볼 수 있음"],
-  ["必看", "필독"], ["变更前", "변경 전"], ["上周", "지난주"],
+  ["下一个", "다음"], ["不同", "다른"], ["可见", "볼 수 있음"],
+  ["必看", "필독"],
 ];
 
 // One view over both tables, for tooling and for the tests that check every key.
