@@ -1,4 +1,5 @@
 import { readWordTable } from "./word-data.ts";
+import { traditionalForms } from "./variants.ts";
 
 const MIN_SOURCE = 2;
 const MAX_SOURCE = 12;
@@ -12,8 +13,16 @@ const SEP = "\u0001";
 const SOURCES = new Map<string, string>();
 const BY_FIRST = new Map<string, string[]>();
 const HEADINGS = new Map<string, string>();
+const CHAR_COUNTS = new Map<string, Map<string, number>>();
+const CHAR_BEST = new Map<string, string>();
+// Single-character readings from the same libhangul snapshot. The word table
+// only spells characters Korean words use, so this is what reads a character the
+// word statistics never saw (概).
+const CHAR_TABLE = new Map<string, string>();
+let charTableLoaded = false;
 let hanjaLoaded = false;
 let headingsLoaded = false;
+let charBestBuilt = false;
 
 // Reading 2 MB of dictionary data at startup would delay every reply, so each
 // table waits for the first word that needs it. A reply with only a Japanese
@@ -94,6 +103,136 @@ export function readMixedHanja(token: string): { source: string; reading: string
   // One reading and one span length: two different lengths would replace a
   // different number of characters than the word that was matched.
   return found.size === 1 && lengths.size === 1 ? { source: matched, reading: [...found][0] } : undefined;
+}
+
+/**
+ * Read an unknown Han span character by character, using the most common reading
+ * of each character in the word table.
+ *
+ * A word the table knows never reaches here, so this only fills gaps. It is a
+ * guess: 樂 reads 악 more often than 락, and a span that the word table would have
+ * read correctly elsewhere is not made worse. A character with no reading at all
+ * disqualifies the whole span, because a partial reading would drop a character.
+ */
+export function readCharByChar(
+  token: string,
+  options: { wordInitial?: boolean; shinjitai?: ReadonlyMap<string, string> } = {},
+): string | undefined {
+  const han = /^\p{Script=Han}+/u.exec(token.normalize("NFC"))?.[0];
+  if (!han) return undefined;
+  loadHanja();
+  if (!charBestBuilt) {
+    charBestBuilt = true;
+    buildCharReadings();
+  }
+  let out = "";
+  let at = 0;
+  for (const char of han) {
+    const reading = characterReading(char, options.shinjitai);
+    if (!reading) return undefined;
+    // Dueum is a word-initial rule (盧 reads 로 alone and 노 in 노태우). Applying it
+    // inside a word turned 行列 into 행열 and broke every two-character span.
+    out += at === 0 && (options.wordInitial ?? true) ? dueum(reading) : reading;
+    at++;
+  }
+  return out;
+}
+
+function characterReading(char: string, shinjitai?: ReadonlyMap<string, string>): string | undefined {
+  const normalized = char.normalize("NFKC");
+  const direct = CHAR_BEST.get(normalized) ?? traditionalCharacterReading(normalized) ?? tableCharacterReading(normalized);
+  if (direct) return direct;
+  // A Japanese-only character form (団) has no entry of its own; its Hanja form
+  // (團) is what the tables hold.
+  const hanja = shinjitai?.get(normalized);
+  return hanja ? CHAR_BEST.get(hanja) ?? traditionalCharacterReading(hanja) ?? tableCharacterReading(hanja) : undefined;
+}
+
+const FINAL_COUNT = 28;
+const INITIAL_BLOCK = 21 * FINAL_COUNT;
+// Vowels that drop the ㄴ/ㄹ of the initial (녀 → 여, 랴 → 야).
+const Y_VOWELS = new Set([2, 6, 7, 12, 17, 20]);
+// Vowels that turn a word-initial ㄹ into ㄴ (라 → 나, 로 → 노).
+const R_VOWELS = new Set([0, 1, 8, 11, 13, 18]);
+
+/**
+ * Word-initial dueum (頭音法則): the first syllable of a Han word cannot start with
+ * ㄹ or ㄴ before a y-vowel, and ㄹ becomes ㄴ before a plain vowel. Same table as
+ * scripts/build-lexicons.py, so a guessed reading matches a table reading.
+ */
+function dueum(reading: string): string {
+  const first = reading[0];
+  const code = (first?.charCodeAt(0) ?? 0) - 0xac00;
+  if (code < 0 || code >= 11172) return reading;
+  const vowel = Math.floor(code / FINAL_COUNT) % 21;
+  let onset = Math.floor(code / INITIAL_BLOCK);
+  if ((onset === 2 || onset === 5) && Y_VOWELS.has(vowel)) onset = 11;
+  else if (onset === 5 && R_VOWELS.has(vowel)) onset = 2;
+  else return reading;
+  const start = 0xac00 + onset * INITIAL_BLOCK + vowel * FINAL_COUNT + (code % FINAL_COUNT);
+  return String.fromCharCode(start) + reading.slice(1);
+}
+
+/**
+ * Count per-character readings once, when a guess is actually needed.
+ *
+ * A Hangul syllable in a known word is that character's reading at that position,
+ * so 236k words are far more evidence than the word table gives for an unknown
+ * span. Building this inside loadHanja cost every reply 115 ms whether or not a
+ * span was ever guessed, so it waits for the first unknown span instead.
+ */
+function buildCharReadings() {
+  for (const [source, readings] of SOURCES) {
+    // Alternate readings are joined on SEP and cannot be split per character.
+    if (readings.includes(SEP) || readings.length !== source.length) continue;
+    for (let at = 0; at < source.length; at++) {
+      const char = source[at];
+      let counts = CHAR_COUNTS.get(char);
+      if (!counts) CHAR_COUNTS.set(char, counts = new Map());
+      counts.set(readings[at], (counts.get(readings[at]) ?? 0) + 1);
+    }
+  }
+  for (const [char, counts] of CHAR_COUNTS) {
+    let best = "";
+    let seen = 0;
+    for (const [reading, count] of counts) {
+      if (count > seen) {
+        seen = count;
+        best = reading;
+      }
+    }
+    if (best) CHAR_BEST.set(char, best);
+  }
+}
+
+/** Last resort: the character's own entry in the single-character table. */
+function tableCharacterReading(char: string): string | undefined {
+  if (!charTableLoaded) {
+    charTableLoaded = true;
+    for (const row of readWordTable("hanja-chars").split("\n")) {
+      const [source, readings] = row.split("\t");
+      if (!source || !readings) continue;
+      const first = readings.split(SEP)[0];
+      if (first) CHAR_TABLE.set(source, first);
+    }
+  }
+  return CHAR_TABLE.get(char);
+}
+
+/**
+ * A simplified character the word table never spells has no reading of its own,
+ * so it is read through its traditional forms. One surviving reading is a fact;
+ * two different ones would be a choice, so the span gives up instead.
+ */
+function traditionalCharacterReading(char: string): string | undefined {
+  let found: string | undefined;
+  for (const form of traditionalForms(char)) {
+    const reading = CHAR_BEST.get(form) ?? tableCharacterReading(form);
+    if (!reading) continue;
+    if (found && found !== reading) return undefined;
+    found = reading;
+  }
+  return found;
 }
 
 /**

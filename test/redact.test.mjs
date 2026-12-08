@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { findingRecord, redact } from "../src/pi-ko-sanitizer.ts";
 
@@ -39,4 +40,23 @@ test("findings are represented by a consistent fingerprint by default", () => {
   assert.equal(record.len, 2);
   assert.match(record.digest, /^[0-9a-f]{10}$/);
   assert.equal(record.digest, findingRecord(finding).digest);
+});
+
+// PI_KO_SANITIZER_LOG_TEXT is read once at module load, so the raw-text branch is
+// checked in a child process. That branch is the one the leak harvest depends on.
+test("raw text logging keeps the span but still redacts a credential", () => {
+  const entry = new URL("../src/pi-ko-sanitizer.ts", import.meta.url).href;
+  const script = `
+    const { findingRecord } = await import(${JSON.stringify(entry)});
+    process.stdout.write(JSON.stringify(findingRecord({ kind: "zh-unknown", text: "固化 " + ${JSON.stringify(`sk-${"fake".repeat(10)}`)}, why: "synthetic fixture" })));
+  `;
+  const out = execFileSync(process.execPath, ["--input-type=module", "--experimental-strip-types", "-e", script], {
+    env: { ...process.env, PI_KO_SANITIZER_LOG_TEXT: "1" },
+    encoding: "utf8",
+  });
+  const record = JSON.parse(out);
+  assert.equal(record.kind, "zh-unknown");
+  assert.ok(record.text.startsWith("固化 "));
+  assert.match(record.text, /<redacted:sk-f…/);
+  assert.ok(!record.text.includes("fakefake"));
 });
