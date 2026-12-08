@@ -16,27 +16,34 @@ const BMP = /[\u4e00-\u9fff]/u;
 // cap keeps one leak from stalling the pass. An over-long run keeps the direct
 // reading it already had.
 const MAX_FORMS = 12;
+const RETRY_DELAY_MS = 5_000;
 let loaded = false;
+let retryAt = 0;
 
 function load(): void {
-  if (loaded) return;
-  loaded = true;
-  try {
-    for (const row of readWordTable("hanzi-simplified").split("\n")) {
-      const [char, values] = row.split("\t");
-      if (!char || char.length !== 1 || !values) continue;
-      const forms = values.split(SEP).filter((form) => form.length === 1);
-      FORMS.set(char, forms);
-      for (const form of forms) {
-        const seen = TRAD_TO_SIMP.get(form);
-        if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
-      }
-    }
-  } catch {
-    // A missing supplemental table must not drop or delay the reply.
-    FORMS.clear();
-    TRAD_TO_SIMP.clear();
+  if (loaded || Date.now() < retryAt) return;
+  const table = readWordTable("hanzi-simplified");
+  if (!table) {
+    retryAt = Date.now() + RETRY_DELAY_MS;
+    return;
   }
+  for (const row of table.split("\n")) {
+    const [char, values] = row.split("\t");
+    if (!char || char.length !== 1 || !values) continue;
+    const forms = values.split(SEP).filter((form) => form.length === 1);
+    FORMS.set(char, forms);
+    for (const form of forms) {
+      const seen = TRAD_TO_SIMP.get(form);
+      if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
+    }
+  }
+  if (FORMS.size === 0) retryAt = Date.now() + RETRY_DELAY_MS;
+  else loaded = true;
+}
+
+export function isVariantsLoaded(): boolean {
+  load();
+  return loaded;
 }
 
 /**

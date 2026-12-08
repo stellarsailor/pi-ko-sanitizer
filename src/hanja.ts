@@ -19,18 +19,26 @@ const CHAR_BEST = new Map<string, string>();
 // only spells characters Korean words use, so this is what reads a character the
 // word statistics never saw (概).
 const CHAR_TABLE = new Map<string, string>();
+const RETRY_DELAY_MS = 5_000;
 let charTableLoaded = false;
 let hanjaLoaded = false;
 let headingsLoaded = false;
 let charBestBuilt = false;
+let charTableRetryAt = 0;
+let hanjaRetryAt = 0;
+let headingsRetryAt = 0;
 
 // Reading 2 MB of dictionary data at startup would delay every reply, so each
 // table waits for the first word that needs it. A reply with only a Japanese
 // heading never pays for the 236k Hanja words.
 function loadHanja() {
-  if (hanjaLoaded) return;
-  hanjaLoaded = true;
-  for (const row of readWordTable("hanja").split("\n")) {
+  if (hanjaLoaded || Date.now() < hanjaRetryAt) return;
+  const table = readWordTable("hanja");
+  if (!table) {
+    hanjaRetryAt = Date.now() + RETRY_DELAY_MS;
+    return;
+  }
+  for (const row of table.split("\n")) {
     const [reading, source] = row.split("\t");
     if (!reading || !source || source.length < MIN_SOURCE || source.length > MAX_SOURCE) continue;
     // scripts/build-lexicons.py already writes NFKC sources; normalizing 236k
@@ -47,15 +55,23 @@ function loadHanja() {
       else BY_FIRST.set(first, [normalized]);
     }
   }
+  if (SOURCES.size === 0) hanjaRetryAt = Date.now() + RETRY_DELAY_MS;
+  else hanjaLoaded = true;
 }
 
 function loadHeadings() {
-  if (headingsLoaded) return;
-  headingsLoaded = true;
-  for (const row of readWordTable("japanese-headings").split("\n")) {
+  if (headingsLoaded || Date.now() < headingsRetryAt) return;
+  const table = readWordTable("japanese-headings");
+  if (!table) {
+    headingsRetryAt = Date.now() + RETRY_DELAY_MS;
+    return;
+  }
+  for (const row of table.split("\n")) {
     const [source, reading] = row.split("\t");
     if (source && reading && !HEADINGS.has(source)) HEADINGS.set(source, reading);
   }
+  if (HEADINGS.size === 0) headingsRetryAt = Date.now() + RETRY_DELAY_MS;
+  else headingsLoaded = true;
 }
 
 // shortcut: recognize common complete particles and verbal endings; extend with verified cases.
@@ -121,7 +137,7 @@ export function readCharByChar(
   const han = /^\p{Script=Han}+/u.exec(token.normalize("NFC"))?.[0];
   if (!han) return undefined;
   loadHanja();
-  if (!charBestBuilt) {
+  if (hanjaLoaded && !charBestBuilt) {
     charBestBuilt = true;
     buildCharReadings();
   }
@@ -207,14 +223,18 @@ function buildCharReadings() {
 
 /** Last resort: the character's own entry in the single-character table. */
 function tableCharacterReading(char: string): string | undefined {
-  if (!charTableLoaded) {
-    charTableLoaded = true;
-    for (const row of readWordTable("hanja-chars").split("\n")) {
-      const [source, readings] = row.split("\t");
-      if (!source || !readings) continue;
-      const first = readings.split(SEP)[0];
-      if (first) CHAR_TABLE.set(source, first);
+  if (!charTableLoaded && Date.now() >= charTableRetryAt) {
+    const table = readWordTable("hanja-chars");
+    if (table) {
+      for (const row of table.split("\n")) {
+        const [source, readings] = row.split("\t");
+        if (!source || !readings) continue;
+        const first = readings.split(SEP)[0];
+        if (first) CHAR_TABLE.set(source, first);
+      }
     }
+    if (CHAR_TABLE.size === 0) charTableRetryAt = Date.now() + RETRY_DELAY_MS;
+    else charTableLoaded = true;
   }
   return CHAR_TABLE.get(char);
 }

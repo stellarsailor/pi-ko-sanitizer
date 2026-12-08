@@ -1,6 +1,6 @@
 import { readCharByChar, readJapaneseHeading, readMixedHanja } from "./hanja.ts";
 import { JAPANESE_LEAKS, KANA_READINGS, NOUN_LEXICON, PHRASE_LEXICON, SHINJITAI } from "./lexicon.ts";
-import { canonicalHan, traditionalForms } from "./variants.ts";
+import { canonicalHan, isVariantsLoaded, traditionalForms } from "./variants.ts";
 
 const KANA = /[\u3040-\u30ff]/u;
 const HANGUL = /[가-힣]/u;
@@ -119,18 +119,34 @@ function matchAt(m: Matcher, run: string, at: number): readonly [string, string]
   return undefined;
 }
 
-const NOUNS = matcher(NOUN_LEXICON);
-const PHRASES = matcher(PHRASE_LEXICON);
-const JA = matcher(JAPANESE_LEAKS);
+function cachedMatcher(entries: ReadonlyArray<readonly [string, string]>): () => Matcher {
+  let built: Matcher | undefined;
+  let canonical = false;
+  return () => {
+    const ready = isVariantsLoaded();
+    if (!built || (!canonical && ready)) {
+      built = matcher(entries);
+      canonical = ready;
+    }
+    return built;
+  };
+}
+
+const getNouns = cachedMatcher(NOUN_LEXICON);
+const getPhrases = cachedMatcher(PHRASE_LEXICON);
+const getJa = cachedMatcher(JAPANESE_LEAKS);
 const KANA_MAP = new Map(KANA_READINGS);
 
 // The user's local names file, injected as plain data: the core never reads a file.
 let extraSource: unknown;
+let extraCanonical = false;
 let extraNouns: Matcher | undefined;
 function nounMatcher(extra?: ReadonlyArray<readonly [string, string]>): Matcher {
-  if (!extra?.length) return NOUNS;
-  if (extraSource !== extra) {
+  if (!extra?.length) return getNouns();
+  const ready = isVariantsLoaded();
+  if (extraSource !== extra || (!extraCanonical && ready)) {
     extraSource = extra;
+    extraCanonical = ready;
     extraNouns = matcher([...NOUN_LEXICON, ...extra]);
   }
   return extraNouns!;
@@ -208,7 +224,7 @@ export function kanaTail(run: string, prev: string, after: string): { text: stri
 // 的 們 are possessive/plural and safe after any noun; 是 (copula) is only safe
 // after a time adverb, where the Korean is reliably `는`.
 const NOUN_SUFFIX: ReadonlyArray<readonly [string, string]> = [["的", "의"], ["們", "들"], ["们", "들"]];
-const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", "之前", "之后", "以后"].map((adverb) => canonicalHan(adverb, SHINJITAI_MAP)));
+const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", "之前", "之后", "以后"]);
 
 /**
  * Cover the whole span with dictionary words, longest first.
@@ -253,11 +269,12 @@ function matchPhrase(run: string, prev: string, after: string, nouns: Matcher): 
   const attachedToWord = HANGUL.test(prev) || (tail !== "" && !EXACT_POSTPOS.test(tail));
   if (attachedToWord && (readMixedVariant(run) || readShinjitai(run, nouns))) return null;
   const text = canonicalHan(run, SHINJITAI_MAP);
-  const phrase = PHRASES.map.get(text);
+  const phrases = getPhrases();
+  const phrase = phrases.map.get(text);
   if (phrase) return phrase;
   // 目前是 → 현재는: a time adverb is the one noun a copula may follow.
   if (text.endsWith("是") && TIME_ADVERBS.has(text.slice(0, -1))) {
-    const head = cover(text.slice(0, -1), PHRASES);
+    const head = cover(text.slice(0, -1), phrases);
     if (head) return head + "는";
   }
   return null;
@@ -339,7 +356,7 @@ function readPartialCompound(run: string, nouns: Matcher, wordInitial: boolean):
  * form the bundled word table holds and reading that keeps a single rule for
  * every span: a word we cannot read uniquely is reported, never guessed.
  */
-export function readShinjitai(run: string, nouns: Matcher = NOUNS): string | null {
+export function readShinjitai(run: string, nouns: Matcher = getNouns()): string | null {
   let han = "";
   let mapped = false;
   for (const char of run) {
@@ -596,7 +613,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       }
       // A kana tail belongs to the Korean word before it, not to a Japanese
       // sentence: read it and move on. Dictionary entries win when present.
-      if (KANA_MAP.has(run[0] ?? "") && !cover(run, JA) && !protect?.(run)) {
+      if (KANA_MAP.has(run[0] ?? "") && !cover(run, getJa()) && !protect?.(run)) {
         const tailKana = kanaTail(run, prev, after);
         if (tailKana) {
           if (tailKana.trimPrev) out = out.slice(0, -1);
@@ -615,7 +632,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       // whose literal reading of a compound is a coinage nobody types (대마심사).
       // A cited name list (青石·白霧·長風) is out of reach either way.
       const korean =
-        (isJapanese ? cover(run, JA) : matchPhrase(run, prev, after, nouns) ?? cover(run, nouns)) ??
+        (isJapanese ? cover(run, getJa()) : matchPhrase(run, prev, after, nouns) ?? cover(run, nouns)) ??
         readShinjitai(run, nouns) ??
         (isJapanese || cited(line, at, run.length) ? null : readMixedVariant(run)?.reading ?? null);
       if (!korean) {
