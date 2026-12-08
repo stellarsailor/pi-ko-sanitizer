@@ -115,11 +115,18 @@ function lastUserText(ctx: ExtensionContext): string {
   try {
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
     for (let i = entries.length - 1; i >= 0; i--) {
-      const message = (entries[i] as { message?: { role?: string; content?: unknown } }).message;
+      const message = (entries[i] as { message?: { role?: string; content?: unknown } } | undefined)?.message;
       if (!message || message.role !== "user") continue;
+      if (typeof message.content === "string") return message.content;
       const parts = Array.isArray(message.content) ? message.content : [];
       return parts
-        .filter((p): p is { type: "text"; text: string } => (p as { type?: string }).type === "text")
+        .filter(
+          (p): p is { type: "text"; text: string } =>
+            Boolean(p) &&
+            typeof p === "object" &&
+            (p as { type?: string }).type === "text" &&
+            typeof (p as { text?: unknown }).text === "string",
+        )
         .map((p) => p.text)
         .join("\n");
     }
