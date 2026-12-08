@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
 import { loadExtension } from "./load-pi.mjs";
+
+const home = mkdtempSync(join(tmpdir(), "ko-sanitizer-pi-"));
+process.env.HOME = home;
+after(() => rmSync(home, { recursive: true, force: true }));
 
 const loaded = await loadExtension();
 

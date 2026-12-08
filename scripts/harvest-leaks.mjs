@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { LEXICON, JAPANESE_LEAKS, SHINJITAI } from "../src/lexicon.ts";
+import { localLexicon } from "../src/pi-ko-sanitizer.ts";
 import { canonicalHan } from "../src/variants.ts";
 
 const LOG = join(homedir(), ".pi", "agent", "logs", "ko-sanitizer-diag.jsonl");
@@ -15,7 +16,7 @@ const LOG = join(homedir(), ".pi", "agent", "logs", "ko-sanitizer-diag.jsonl");
 // a wrong reading lands in the reply.
 const ACTIONABLE = new Set(["zh-unknown", "zh-spaced", "ja-unknown", "ja-shinjitai", "ja-kana", "zh-guess"]);
 
-export function harvest(lines) {
+export function harvest(lines, extraLexicon = []) {
   const counts = new Map();
   let withText = 0;
   for (const line of lines) {
@@ -40,6 +41,7 @@ export function harvest(lines) {
   const known = new Set([
     ...LEXICON.map(([key]) => canonicalHan(key, shinjitaiMap)),
     ...JAPANESE_LEAKS.map(([key]) => canonicalHan(key, shinjitaiMap)),
+    ...extraLexicon.map(([key]) => canonicalHan(key, shinjitaiMap)),
   ]);
   return [...counts]
     .map(([key, count]) => {
@@ -48,6 +50,26 @@ export function harvest(lines) {
     })
     .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
     .map((row) => ({ ...row, spans: withText }));
+}
+
+export function parseArgs(args) {
+  let min = 2;
+  let limit = 40;
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at];
+    if (arg === "--min") {
+      min = Number(args[++at]);
+    } else if (arg.startsWith("--min=")) {
+      min = Number(arg.slice("--min=".length));
+    } else if (!arg.startsWith("-")) {
+      limit = Number(arg);
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  if (!Number.isInteger(min) || min < 1) throw new Error("--min must be a positive integer");
+  if (!Number.isInteger(limit) || limit < 1) throw new Error("limit must be a positive integer");
+  return { min, limit };
 }
 
 function readLog() {
@@ -66,11 +88,15 @@ if (import.meta.main) {
   // A span seen twice or more is what to add first: an unknown root now converges
   // across the compounds it appears in (缓存清理, 内存清理 → 清理), so the repeat
   // count separates a real word from a name or a quote. --min 1 lists the tail too.
-  const args = process.argv.slice(2);
-  const minIndex = args.indexOf("--min");
-  const min = minIndex === -1 ? 2 : Number(args[minIndex + 1] ?? 2);
-  const limit = Number(args.find((arg, at) => !arg.startsWith("--") && args[at - 1] !== "--min") ?? 40);
-  const rows = harvest(readLog());
+  let min;
+  let limit;
+  try {
+    ({ min, limit } = parseArgs(process.argv.slice(2)));
+  } catch (err) {
+    console.error(`Usage: npm run leaks -- [--min N] [LIMIT]\n${err.message}`);
+    process.exit(1);
+  }
+  const rows = harvest(readLog(), localLexicon() ?? []);
   if (!rows.length) {
     console.log(`원문이 담긴 기록이 없습니다. PI_KO_SANITIZER_LOG_TEXT=1 로 Pi를 다시 시작한 뒤 다시 실행하세요.\n로그: ${LOG}`);
     process.exit(0);
