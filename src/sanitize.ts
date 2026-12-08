@@ -409,7 +409,7 @@ const PARTICLE_TO_FINAL: Readonly<Record<string, string>> = {
 const PARTICLE_TO_VOWEL: Readonly<Record<string, string>> = {
   이: "가", 은: "는", 을: "를", 과: "와",
   과의: "와의", 과는: "와는", 과도: "와도", 과만: "와만",
-  이랑: "랑", 이라고: "라고", 이라는: "라는", 이라서: "라서", 이라며: "라며",
+  이랑: "랑", 이라: "라", 이라고: "라고", 이라는: "라는", 이라서: "라서", 이라며: "라며",
 };
 // 로 is the vowel form and 으로 the consonant form, so the two families mirror
 // each other. ㄹ takes the vowel form (파일로, 모듈로), everything else with a
@@ -445,10 +445,8 @@ export interface Finding {
   why: string;
 }
 
-// Bare particles and postpositions after a Han span are how Chinese proper names
-// show up in Korean prose (北京市와, 深圳市처럼). They are nouns we must not guess
-// at, so such a span stays out of the report. Cost: a spaced leak followed by a
-// postposition goes unreported too, which is the documented blind spot.
+// Particles and postpositions after an unread Han span separate a standalone
+// span (`zh-spaced`) from one glued to a Korean stem (`zh-unknown`).
 const POSTPOS = /^(?:처럼|보다|마다|조차|마저|부터|까지|이나|이라|으로|에서|라고|라는|이랑|하고|와의|과의|으로서|으로써|이|가|을|를|은|는|의|에|도|만|께|와|과|로)/u;
 // Latin characters and digits also count as attachment points for a leak.
 const GLUE = /[가-힣A-Za-z0-9]/u;
@@ -504,19 +502,6 @@ function japaneseHeading(line: string, nextLine: string) {
 }
 
 /**
- * Replace leaked Chinese and Japanese in Korean replies.
- *
- * A line written in Japanese (kana, no Hangul) is protected as a whole, and a
- * CJK span touching kana is never rewritten, so quoted Japanese survives.
- * Korean lines are processed on their own, so one Japanese leak in a heading no
- * longer disables the pass for the rest of the reply.
- *
- * Rewrites happen only when the whole span is readable from a closed vocabulary
- * and the Korean particle after it can be repaired. Anything else is returned
- * untouched and reported as a `Finding`, so an unknown leak is visible in the
- * diagnostic log instead of guessed into the reply.
- */
-/**
  * 개항(開港): Han inside brackets right after Hangul is a Hanja gloss, not a leak.
  * Only the two characters before the span are read, so a bracket earlier on the
  * same line cannot protect it.
@@ -535,6 +520,15 @@ export interface ProcessOptions {
   extraLexicon?: ReadonlyArray<readonly [string, string]>;
 }
 
+/**
+ * Replace leaked Chinese and Japanese in Korean replies.
+ *
+ * Japanese lines and quotations holding kana keep their text, as do code blocks,
+ * inline code, URLs, Hanja glosses, middle-dot citation lists, and terms the
+ * user asked about. Remaining Han leaks are read from the curated and bundled
+ * word tables first, then split as compounds or read character by character
+ * (`zh-guess`) so only characters with no reading in either table stay as Han.
+ */
 export function processText(text: string, options: ProcessOptions = {}): ProcessResult {
   if (!text || !HANGUL.test(text)) return { text, count: 0, findings: [] };
   const protect = options.protect;
@@ -655,7 +649,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
         }
         const guarded = isJapanese
           || /[·・]\s*$/u.test(line.slice(0, at - head.length)) || /^\s*[·・]/u.test(after.slice(tailHangul.length))
-          || isGloss(line, at, after[tailHangul.length] ?? "")
+          || isGloss(line, at - head.length, after[tailHangul.length] ?? "")
           || asked;
         let guessed: string | undefined;
         // The span to report: only a guess is reported, and only the part that was
@@ -695,8 +689,11 @@ export function processText(text: string, options: ProcessOptions = {}): Process
           // Kana alone is never Korean: no reading here, so the span is reported
           // instead of vanishing from the count.
           flag("ja-kana", run, "kana run, no dictionary reading");
-        } else if (!isJapanese && run.length >= 2 && run.length <= 4 && !cited(line, at, run.length)) {
-          flag("zh-spaced", run, "spaced Han span, needs context");
+        } else {
+          const chars = [...run].length;
+          if (!isJapanese && chars >= 2 && chars <= 4 && !cited(line, at, run.length)) {
+            flag("zh-spaced", run, "spaced Han span, needs context");
+          }
         }
         out += run;
         continue;
@@ -709,21 +706,38 @@ export function processText(text: string, options: ProcessOptions = {}): Process
     return out + line.slice(last);
   };
 
-  const passPlain = (start: number, end: number): string =>
-    text.slice(start, end).split("\n").map((line, index, lines) => {
-      // A slice after inline code or a URL can start halfway through a real line.
-      if (index === 0 && start > 0 && text[start - 1] !== "\n") return passLine(line);
-      const next = lines[index + 1];
-      return passLine(line, (next?.trim() ? next : lines[index + 2]) ?? "");
-    }).join("\n");
-
-  let out = "";
+  // Mask code spans and URLs with Private Use Area placeholders instead of
+  // slicing lines at their boundaries: an inline code span or URL on the same
+  // line must not break heading detection, Japanese line density, or quotes.
+  let mark = "\uE000";
+  while (text.includes(mark)) mark += "\uE001";
+  const encodeId = (n: number) => [...String(n)].map((d) => String.fromCharCode(0xe010 + Number(d))).join("");
+  const decodeId = (s: string) => Number([...s].map((c) => String(c.charCodeAt(0) - 0xe010)).join(""));
+  const saved: string[] = [];
+  let masked = "";
   let last = 0;
   for (const [start, end] of protectedRanges(text)) {
-    out += passPlain(last, start) + text.slice(start, end);
+    const slice = text.slice(start, end);
+    const id = encodeId(saved.length);
+    saved.push(slice);
+    const token = slice.includes("\n") ? `${mark}${id}\n${mark}` : `${mark}${id}${mark}`;
+    masked += text.slice(last, start) + token;
     last = end;
   }
-  out += passPlain(last, text.length);
+  masked += text.slice(last);
+  if (!HANGUL.test(masked)) return { text, count: 0, findings: [] };
+
+  const processed = masked
+    .split("\n")
+    .map((line, index, lines) => {
+      const next = lines[index + 1];
+      return passLine(line, (next?.trim() ? next : lines[index + 2]) ?? "");
+    })
+    .join("\n");
+
+  const out = saved.length
+    ? processed.replace(new RegExp(`${mark}([\\uE010-\\uE019]+)\\n?${mark}`, "gu"), (_, id: string) => saved[decodeId(id)])
+    : processed;
   return { text: out, count, findings };
 }
 
@@ -733,7 +747,7 @@ export function sanitize(text: string): SanitizeResult {
   return { text: fixed, count };
 }
 
-/** Leak sites the pass saw and deliberately did not rewrite. */
+/** Leak and character-guess sites recorded during the pass. */
 export function diagnose(text: string): Finding[] {
   return processText(text).findings;
 }
@@ -747,7 +761,7 @@ export function diagnose(text: string): Finding[] {
  */
 export function askedSpans(message: string): (span: string) => boolean {
   if (!message) return () => false;
-  const delimited = /[`"「『']([^`"」』']{1,20})[`"」』']/gu;
+  const delimited = /[`"“‘「『']([^`"”’」』']{1,20})[`"”’」』']/gu;
   const terms = new Set<string>();
   for (const m of message.matchAll(delimited)) terms.add(m[1].trim());
   // A short question is about its terms even without quotes.

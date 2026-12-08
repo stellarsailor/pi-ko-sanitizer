@@ -265,7 +265,7 @@ export const KANA_READINGS: ReadonlyArray<readonly [string, string]> = [
 // word table holds: a Korean writer types 변화 or 變化, never 変化, so the 236k
 // table cannot carry the Japanese spelling. Mapping the characters first lets the
 // same unique-reading rule judge the word, and every pair below is checked by
-// test/data-shinjitai.test.mjs against the bundled table.
+// test/ja-forms.test.mjs against the bundled table.
 export const SHINJITAI: ReadonlyArray<readonly [string, string]> = [
   ["与", "與"], ["両", "兩"], ["乗", "乘"], ["乱", "亂"], ["亀", "龜"], ["亜", "亞"],
   ["仮", "假"], ["会", "會"], ["伝", "傳"], ["価", "價"], ["倹", "儉"], ["児", "兒"],

@@ -138,8 +138,8 @@ function lastUserText(ctx: ExtensionContext): string {
 
 export default function (pi: ExtensionAPI) {
   // The tables cost about 250 ms to build; pay it while Pi finishes starting.
-  setImmediate(preloadWordTables);
-  const extraLexicon = localLexicon();
+  if (!OFF) setImmediate(preloadWordTables);
+  const extraLexicon = OFF ? undefined : localLexicon();
   let replaced = 0;
   let flagged = 0;
 
