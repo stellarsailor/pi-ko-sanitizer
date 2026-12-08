@@ -1,7 +1,7 @@
 {
   "name": "pi-ko-sanitizer",
-  "version": "0.1.4",
-  "description": "Replace leaked Chinese and Japanese in Korean replies with natural Korean. Deterministic dictionary by default, optional model rewrite.",
+  "version": "0.1.6",
+  "description": "Replace leaked Chinese and Japanese in Korean replies with natural Korean, using bundled word tables and no model call.",
   "license": "MIT",
   "author": "stellarsailor",
   "type": "module",
@@ -38,7 +38,8 @@
   },
   "scripts": {
     "test": "node --test 'test/*.test.mjs'",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "leaks": "node scripts/harvest-leaks.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

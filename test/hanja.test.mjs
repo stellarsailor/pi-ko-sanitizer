@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedSpans, candidates, processText, sanitize } from "../src/sanitize.ts";
+import { askedSpans, processText, sanitize } from "../src/sanitize.ts";
 
 for (const [name, input, expected, count] of [
-  ["mixed stems", "표를 調사하고 조査 결과를 정리했습니다.", "표를 조사하고 조査 결과를 정리했습니다.", 1],
+  ["mixed stems", "표를 調사하고 조査 결과를 정리했습니다.", "표를 조사하고 조사 결과를 정리했습니다.", 2],
   ["word-initial readings after a space", "예문에서 歷사를 보고 連결을 확인합니다.", "예문에서 역사를 보고 연결을 확인합니다.", 2],
   ["word-initial readings in both directions", "자료를 利용하고 例외를 알려 주세요.", "자료를 이용하고 예외를 알려 주세요.", 2],
   ["a vowel or final nieun before ryeol and ryul", "비율과 比율을 보고 계열과 系열을 확인합니다.", "비율과 비율을 보고 계열과 계열을 확인합니다.", 2],
@@ -19,24 +19,24 @@ for (const [name, input, expected, count] of [
 
 test("a Han word glued to a Hangul noun is read from the word table", () => {
   assert.deepEqual(sanitize("이 파일은 파일改名 합니다."), { text: "이 파일은 파일개명 합니다.", count: 1 });
-  // A spaced span still needs context, a gloss keeps its Hanja, and an
-  // ambiguous word stays a finding.
+  // A spaced span has no Hangul to read the word from, so it is read per
+  // character, and a gloss keeps its Hanja.
   const spaced = "이 파일은 改名 합니다.";
-  assert.deepEqual(sanitize(spaced), { text: spaced, count: 0 });
-  assert.deepEqual(candidates(spaced), ["改名"]);
-  for (const text of ["개명(改名) 했습니다.", "표의 行列을 확인합니다."]) {
+  assert.deepEqual(sanitize(spaced), { text: "이 파일은 개명 합니다.", count: 1 });
+  for (const text of ["개명(改名) 했습니다."]) {
     assert.deepEqual(sanitize(text), { text, count: 0 });
   }
 });
 
-test("a word with two plausible readings is left alone", () => {
+test("a word with two plausible readings is read from its most common character readings", () => {
   const text = "표의 行렬과 行列을 확인합니다.";
-  assert.deepEqual(sanitize(text), { text, count: 0 });
+  assert.deepEqual(sanitize(text), { text: "표의 행렬과 행열을 확인합니다.", count: 2 });
 });
 
-test("phonetic fallback leaves unknown words, partial matches, and all-Han words alone", () => {
+test("unknown words and partial matches are read per character too", () => {
   const text = "원문은 連結을 쓰고 調사진, ABC調사, 社조도 표시합니다.";
-  assert.deepEqual(sanitize(text), { text: "원문은 연결을 쓰고 調사진, ABC調사, 社조도 표시합니다.", count: 1 });
+  assert.deepEqual(sanitize(text),
+    { text: "원문은 연결을 쓰고 조사진, ABC조사, 사조도 표시합니다.", count: 4 });
 });
 
 test("mixed-script phonetic fallback leaves code, links, glosses, and citations alone", () => {
