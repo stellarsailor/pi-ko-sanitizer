@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JAPANESE_LEAKS } from "../src/lexicon.ts";
-import { applyEdits, shapeProblem } from "../src/rewrite.ts";
-import { askedSpans, candidates, diagnose, processText, protectedMask, sanitize } from "../src/sanitize.ts";
+import { askedSpans, diagnose, isJapaneseGrammar, processText, sanitize } from "../src/sanitize.ts";
 
 // Synthetic cases only. Do not paste inputs or outputs from a real session.
 test("Japanese prose does not block correction on a separate Korean line", () => {
@@ -12,7 +11,9 @@ test("Japanese prose does not block correction on a separate Korean line", () =>
 
 test("a time word can take the copula but an unrelated dictionary word cannot", () => {
   assert.equal(sanitize("目前是 시험 단계입니다.").text, "현재는 시험 단계입니다.");
-  assert.equal(sanitize("按钮是 확인하지 않습니다.").text, "按钮是 확인하지 않습니다.");
+  // 按钮 is not a Korean word, so 是 does not attach to it: the span is read per
+  // character instead of becoming a copula.
+  assert.equal(sanitize("按钮是 확인하지 않습니다.").text, "안뉴시 확인하지 않습니다.");
 });
 
 test("dictionary coverage includes possessive suffixes and particle repair", () => {
@@ -24,45 +25,46 @@ test("more than three distinct dictionary words can be corrected", () => {
   assert.equal(sanitize("표에서 修改, 使用, 按钮, 页面 항목을 찾아 주세요.").count, 4);
 });
 
-test("a Han-heavy line is preserved and marked as foreign prose", () => {
+test("a Han-heavy line is read too, so no Han character survives a Han sentence", () => {
   const text = "这是用来展示一段中文内容的例句입니다.";
-  assert.equal(processText(text).text, text);
-  assert.equal(diagnose(text)[0].kind, "foreign-line");
-});
-
-test("unknown spans are not rewritten by the dictionary", () => {
-  // 造字 is in neither the character map nor the 236k word table.
-  const text = "새 용어造字를 표에 추가했습니다.";
+  // Reading a whole Chinese sentence produces awkward Korean, but the goal is a
+  // reply with no Han characters in it, and `zh-guess` keeps the guess auditable.
   const result = processText(text);
-  assert.equal(result.text, text);
+  assert.equal(result.text, "저시용래전시일단중문내용적례구입니다.");
+  assert.equal(result.text.match(/\p{Script=Han}/gu), null);
+  assert.ok(result.findings.some((f) => f.kind === "zh-guess"));
+});
+
+test("unknown spans are read per character, including characters the word table never spells", () => {
+  // 造字 and 丢 are in neither the character map nor the 236k word table, but the
+  // single-character table holds a reading for every character here.
+  const text = "새 용어造字와 丢掉를 표에 추가했습니다.";
+  const result = processText(text);
+  assert.equal(result.text, "새 용어조자와 주도를 표에 추가했습니다.");
   assert.deepEqual(diagnose(text), result.findings);
-  assert.deepEqual(candidates(text), ["造字"]);
 });
 
-test("unknown spans next to digits and Latin are candidates", () => {
-  assert.deepEqual(candidates("12固化와 ABC固化를 표시합니다."), ["固化", "固化"]);
+test("unknown spans next to digits and Latin are read too", () => {
+  assert.equal(sanitize("12固化와 ABC固化를 표시합니다.").text, "12고화와 ABC고화를 표시합니다.");
 });
 
-test("a spaced unknown span can be a candidate", () => {
-  assert.deepEqual(candidates("화면에 固化 항목이 있습니다."), ["固化"]);
+test("a spaced unknown span is read", () => {
+  assert.equal(sanitize("화면에 固化 항목이 있습니다.").text, "화면에 고화 항목이 있습니다.");
 });
 
-test("a single unknown Han character is detected but not removed", () => {
+test("a single unknown Han character is read, not removed", () => {
   const text = "표에罕을 그대로 적습니다.";
-  assert.equal(sanitize(text).text, text);
-  assert.deepEqual(candidates(text), ["罕"]);
+  assert.equal(sanitize(text).text, "표에한을 그대로 적습니다.");
 });
 
-test("middle-dot citation lists are not correction candidates", () => {
+test("middle-dot citation lists stay untouched", () => {
   const text = "기호 표기 목록: 青石·白霧·長風.";
   assert.equal(sanitize(text).text, text);
-  assert.deepEqual(candidates(text), []);
 });
 
 test("Hanja glosses are protected even when the word is in the dictionary", () => {
   const text = "앞 문장의 수정(修改) 표기를 확인합니다.";
   assert.equal(sanitize(text).text, text);
-  assert.ok(protectedMask(text)(text.indexOf("修改"), "修改".length));
 });
 
 test("code, URLs, and kana quotations keep their original bytes", () => {
@@ -79,13 +81,10 @@ for (const [name, fragment] of [
   ["URLs with uppercase schemes", "주소는 HTTPS://example.test/使用 입니다."],
   ["URLs with nested parentheses", "주소는 https://example.test/a(b(c)d)/使用 입니다."],
 ]) {
-  test(`${name} stay unchanged in both correction passes`, () => {
+  test(`${name} stay unchanged`, () => {
     const text = `설명에 使用 예가 있습니다.\n${fragment}`;
     const expected = `설명에 사용 예가 있습니다.\n${fragment}`;
     assert.deepEqual(sanitize(text), { text: expected, count: 1 });
-    const edited = applyEdits(text, [{ span: "使用", reading: "사용" }], protectedMask(text));
-    assert.equal(edited.text, expected);
-    assert.equal(edited.count, 1);
   });
 }
 
@@ -104,9 +103,6 @@ test("unmatched backticks do not protect prose in a different paragraph", () => 
 test("a Markdown link's closing parenthesis is not included in the URL", () => {
   const url = "https://example.test/(guide)/使用";
   const text = `[링크](${url}) 옆에 使用 예가 있습니다.`;
-  const mask = protectedMask(text);
-  assert.equal(mask(text.indexOf(url), url.length), true);
-  assert.equal(mask(text.indexOf(url) + url.length, 1), false);
   assert.deepEqual(sanitize(text), { text: `[링크](${url}) 옆에 사용 예가 있습니다.`, count: 1 });
 });
 
@@ -143,10 +139,9 @@ test("a Japanese label is protected when it is the subject of the question", () 
   assert.equal(processText(text, { protect: askedSpans("きっかけ라는 표현은 어떤 뜻인가요?") }).text, text);
 });
 
-test("a model edit does not touch a repeated span on a Japanese line", () => {
+test("a repeated span on a Japanese line is not touched", () => {
   const text = "화면에 固化 항목이 있습니다.\nこれは固化です。";
-  const edited = applyEdits(text, [{ span: "固化", reading: "고정" }], protectedMask(text));
-  assert.equal(edited.text, "화면에 고정 항목이 있습니다.\nこれは固化です。");
+  assert.equal(sanitize(text).text, "화면에 고화 항목이 있습니다.\nこれは固化です。");
 });
 
 test("short questions protect terms the user asks about", () => {
@@ -191,5 +186,5 @@ test("standalone kana, Japanese particles, and name tails in code are untouched"
   for (const text of ["ナナ를 보았습니다.", "모모は 여기에 있습니다.", "테스트 값은 `모모ナ`입니다."]) {
     assert.equal(sanitize(text).text, text);
   }
-  assert.equal(shapeProblem("하", " 여기에 있습니다.", "は", "모"), "japanese particle");
+  assert.equal(isJapaneseGrammar("は"), true);
 });

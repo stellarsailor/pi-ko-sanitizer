@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SHINJITAI } from "../src/lexicon.ts";
 import { readWordTable } from "../src/word-data.ts";
-import { candidates, diagnose, processText, sanitize } from "../src/sanitize.ts";
+import { diagnose, processText, sanitize } from "../src/sanitize.ts";
 
 const HAN = /\p{Script=Han}/u;
 
@@ -16,21 +16,20 @@ test("a Japanese-only character form is read through the word table", () => {
   assert.equal(sanitize("経済 상태 확인").text, "경제 상태 확인");
 });
 
-test("a shinjitai span the table cannot read is reported, not guessed", () => {
-  // 団体 is 團體, which the bundled table does not hold.
+test("a shinjitai span the word table cannot read is read from the character table", () => {
+  // 団体 is 團體, which the bundled word table does not hold; each character
+  // still has a reading of its own.
   const text = "파일 団体 목록";
   const result = processText(text);
-  assert.equal(result.text, text);
-  assert.equal(result.count, 0);
-  assert.deepEqual(diagnose(text).map((f) => f.kind), ["ja-shinjitai"]);
-  assert.deepEqual(candidates(text), ["団体"]);
+  assert.equal(result.text, "파일 단체 목록");
+  assert.equal(result.count, 1);
+  assert.deepEqual(diagnose(text).map((f) => f.kind), ["zh-guess"]);
 });
 
 test("kana alone is a leak the dictionary reports", () => {
   const text = "함수는 テスト 를 통과했습니다";
   assert.equal(processText(text).text, text);
   assert.deepEqual(diagnose(text).map((f) => f.kind), ["ja-kana"]);
-  assert.deepEqual(candidates(text), ["テスト"]);
 });
 
 test("a Japanese quotation keeps its character forms", () => {
