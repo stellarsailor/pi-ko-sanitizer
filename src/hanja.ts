@@ -63,6 +63,13 @@ const SUFFIX = /^(?:[이가을를은는의에도만와과께로]|에게서?|에�
 const BARE_HAN = /[가-힣\p{Script=Han}]/u;
 const KANA = /[\u3041-\u30fa]/u;
 
+function matchesReading(chars: string[], source: string, reading: string): boolean {
+  for (let at = 0; at < source.length; at++) {
+    if (chars[at] !== source[at] && chars[at] !== reading[at]) return false;
+  }
+  return true;
+}
+
 /**
  * Read a Korean word that mixes Han characters with its own Hangul spelling.
  *
@@ -87,14 +94,7 @@ export function readMixedHanja(token: string): { source: string; reading: string
     const tail = chars.slice(source.length).join("");
     for (const reading of SOURCES.get(source)!.split(SEP)) {
       if (!SUFFIX.test(tail.slice(reading.length - source.length))) continue;
-      let ok = true;
-      for (let at = 0; at < source.length; at++) {
-        if (chars[at] !== source[at] && chars[at] !== reading[at]) {
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) continue;
+      if (!matchesReading(chars, source, reading)) continue;
       found.add(reading);
       lengths.add(source.length);
       matched = source;
