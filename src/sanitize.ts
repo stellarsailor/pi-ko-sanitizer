@@ -1,5 +1,5 @@
 import { readCharByChar, readJapaneseHeading, readMixedHanja } from "./hanja.ts";
-import { JAPANESE_LEAKS, KANA_READINGS, NOUN_LEXICON, PHRASE_LEXICON, SHINJITAI } from "./lexicon.ts";
+import { JAPANESE_LEAKS, KANA_DIGRAPHS, KANA_READINGS, NOUN_LEXICON, PHRASE_LEXICON, SHINJITAI } from "./lexicon.ts";
 import { canonicalHan, traditionalForms } from "./variants.ts";
 
 const KANA = /[\u3040-\u30ff]/u;
@@ -123,6 +123,7 @@ const NOUNS = matcher(NOUN_LEXICON);
 const PHRASES = matcher(PHRASE_LEXICON);
 const JA = matcher(JAPANESE_LEAKS);
 const KANA_MAP = new Map(KANA_READINGS);
+const KANA_DIGRAPH_MAP = new Map(KANA_DIGRAPHS);
 
 // The user's local names file, injected as plain data: the core never reads a file.
 let extraSource: unknown;
@@ -153,11 +154,11 @@ const END_OK = /^[\s,.!?"')\]:;~…—]/u;
 
 /**
  * Compose a final consonant onto the last Hangul syllable: 카즈 + ㄴ → 카즌.
- * Only used for ン, which is a final consonant in Korean, not a syllable.
+ * Used for ン/ん (ㄴ) and sokuon ッ/っ (ㄱ/ㅂ/ㅅ).
  */
 function composeFinal(word: string, jamo: string): string | null {
   if (!word || !HANGUL.test(word[word.length - 1])) return null;
-  const fins = { "ㄴ": 4, "ㅇ": 21, "ㅁ": 16 };
+  const fins = { "ㄱ": 1, "ㄴ": 4, "ㅁ": 16, "ㅂ": 17, "ㅅ": 19, "ㅇ": 21 };
   const fin = fins[jamo as keyof typeof fins];
   if (!fin) return null;
   const code = word.charCodeAt(word.length - 1);
@@ -165,26 +166,60 @@ function composeFinal(word: string, jamo: string): string | null {
   return word.slice(0, -1) + String.fromCharCode(code + fin);
 }
 
+// Sokuon (ッ/っ) assimilates to the following consonant row in Korean foreign-word
+// transcription: k-row → ㄱ, p-row → ㅂ, other consonants → ㅅ.
+const SOKUON_K = /^[かきくけこカキクケコ]/u;
+const SOKUON_P = /^[ぱぴぷぺぽパピプペポ]/u;
+const MAX_KANA_TAIL = 6;
+
 /**
- * Read a 1-3 kana tail attached to a Hangul word as Hangul.
+ * Read a short kana tail (1-6 kana) attached to a Hangul word as Hangul.
  *
- * A kana tail is treated as part of a Korean-rendered name, not a Japanese
- * sentence. The rules are narrow: the kana must be glued to a
- * Hangul word on the left, must not be a Japanese particle, must be followed by a
- * Korean particle or punctuation, and every kana must have a reading.
+ * Supports digraphs (シャ/ショ/ティ/...), nasal ン/ん, sokuon ッ/っ, and long-vowel ー.
+ * A kana tail is treated as part of a Korean-rendered name or loanword fragment,
+ * not a Japanese sentence. The rules stay narrow: glued to Hangul on the left,
+ * not a Japanese particle, followed by a Korean particle or punctuation, and every
+ * kana unit must have a reading.
  */
 export function kanaTail(run: string, prev: string, after: string): { text: string; trimPrev: number } | null {
-  if (run.length < 1 || run.length > 3) return null;
+  if (run.length < 1 || run.length > MAX_KANA_TAIL) return null;
   if (!HANGUL.test(prev)) return null;
   if (isJapaneseGrammar(run)) return null;
   if (!KO_PARTICLE.test(after) && !END_OK.test(after) && after !== "") return null;
   let out = "";
   let trimPrev = 0;
-  for (const ch of run) {
+  for (let i = 0; i < run.length; ) {
+    const pair = run.slice(i, i + 2);
+    const digraph = pair.length === 2 ? KANA_DIGRAPH_MAP.get(pair) : undefined;
+    if (digraph) {
+      out += digraph;
+      i += 2;
+      continue;
+    }
+    const ch = run[i];
+    i++;
+    // Japanese long-vowel mark ー is omitted in Korean transcription.
+    if (ch === "ー") continue;
+    if (ch === "ッ" || ch === "っ") {
+      const nextSlice = run.slice(i);
+      if (!nextSlice) return null;
+      const jamo = SOKUON_K.test(nextSlice) ? "ㄱ" : SOKUON_P.test(nextSlice) ? "ㅂ" : "ㅅ";
+      if (out) {
+        const joined = composeFinal(out, jamo);
+        if (joined) out = joined;
+      } else {
+        const joined = composeFinal(prev, jamo);
+        if (joined) {
+          out = joined;
+          trimPrev = 1;
+        }
+      }
+      continue;
+    }
     const reading = KANA_MAP.get(ch);
     if (!reading) return null;
     if (reading === "ㄴ") {
-      // ン is a final consonant in Korean, so it joins the syllable before it.
+      // ン/ん is a final consonant in Korean, so it joins the syllable before it.
       if (out) {
         const joined = composeFinal(out, "ㄴ");
         if (!joined) return null;
@@ -199,7 +234,7 @@ export function kanaTail(run: string, prev: string, after: string): { text: stri
     }
     out += reading;
   }
-  return out ? { text: out, trimPrev } : null;
+  return out || trimPrev ? { text: out, trimPrev } : null;
 }
 
 // Context suffixes: a Chinese noun followed by one of these still reads as
@@ -209,6 +244,39 @@ export function kanaTail(run: string, prev: string, after: string): { text: stri
 // after a time adverb, where the Korean is reliably `는`.
 const NOUN_SUFFIX: ReadonlyArray<readonly [string, string]> = [["的", "의"], ["們", "들"], ["们", "들"]];
 const TIME_ADVERBS = new Set(["目前", "当前", "现在", "已经", "刚才", "之前", "之后", "以后"].map((adverb) => canonicalHan(adverb, SHINJITAI_MAP)));
+// Discourse/abstract subject nouns that naturally take 是 as Korean topic marker 은/는
+// (结果是 → 결과는, 原因是 → 원인은). Concrete UI nouns like 按钮 stay out so
+// 按钮是 is never coerced into a copula.
+const TOPIC_COPULA_HEADS = new Set([
+  "结果", "原因", "问题", "情况", "目标", "方法", "方式", "方案", "目的",
+  "重点", "关键", "核心", "区别", "特点", "条件", "前提", "原则", "真相",
+  "事实", "结论", "意思", "含义", "步骤", "效果",
+].map((word) => canonicalHan(word, SHINJITAI_MAP)));
+// Phrases that denote a time/scope nominal and may take trailing 的 (之外的 → 이외의).
+const NOMINAL_PHRASE_DE = new Set([
+  "之外", "之前", "之后", "以前", "以后", "目前", "现在", "刚才",
+].map((word) => canonicalHan(word, SHINJITAI_MAP)));
+// Locative single-character suffixes attached to a known noun (过程中 → 과정 중, 记忆里 → 기억 속).
+const LOCATIVE_SUFFIX = new Map<string, string>([
+  ["中", " 중"], ["下", " 하"], ["里", " 속"], ["裏", " 속"], ["前", " 전"], ["后", " 후"], ["後", " 후"],
+]);
+
+function hasFinalConsonant(word: string): boolean | null {
+  if (!word) return null;
+  const ch = word[word.length - 1];
+  if (!HANGUL.test(ch)) return null;
+  return (ch.charCodeAt(0) - 0xac00) % 28 !== 0;
+}
+
+function withTopicParticle(word: string): string {
+  const fin = hasFinalConsonant(word);
+  return fin === true ? `${word}은` : `${word}는`;
+}
+
+function withAndParticle(word: string): string {
+  const fin = hasFinalConsonant(word);
+  return fin === true ? `${word}과` : `${word}와`;
+}
 
 /**
  * Cover the whole span with dictionary words, longest first.
@@ -258,7 +326,79 @@ function matchPhrase(run: string, prev: string, after: string, nouns: Matcher): 
   // 目前是 → 현재는: a time adverb is the one noun a copula may follow.
   if (text.endsWith("是") && TIME_ADVERBS.has(text.slice(0, -1))) {
     const head = cover(text.slice(0, -1), PHRASES);
-    if (head) return head + "는";
+    if (head) return withTopicParticle(head);
+  }
+  return null;
+}
+
+/**
+ * Unwrap a single Chinese function-word affix around a known noun or Hanja word.
+ *
+ * Runs only after whole-span dictionary and 236k word-table lookups fail, so real
+ * Hanja words starting or ending with 的/和/请/中/下/里/未 (的確, 和平, 請求, 進行中)
+ * always win before this runs.
+ */
+function readWrapped(run: string, prev: string, nouns: Matcher): string | null {
+  if (run.length < 3) return null;
+  const first = run[0];
+  const lastChar = run[run.length - 1];
+
+  // Leading 的 + known noun/Hanja (的实际 → 의 실제, 的影响 → 의 영향).
+  if (first === "的") {
+    const body = knownNoun(run.slice(1), nouns);
+    if (body) return `의 ${body}`;
+  }
+  // Trailing 的 after any known noun/Hanja or nominal phrase (可用的 → 가용의, 之外的 → 이외의).
+  if (lastChar === "的") {
+    const headStr = run.slice(0, -1);
+    const body = knownNoun(headStr, nouns)
+      ?? (NOMINAL_PHRASE_DE.has(canonicalHan(headStr, SHINJITAI_MAP))
+        ? PHRASES.map.get(canonicalHan(headStr, SHINJITAI_MAP)) ?? null
+        : null);
+    if (body) return `${body}의`;
+  }
+  // Locative suffix after a known noun (过程中 → 과정 중, 状态下 → 상태 하, 记忆里 → 기억 속).
+  const loc = LOCATIVE_SUFFIX.get(lastChar);
+  if (loc) {
+    const body = knownNoun(run.slice(0, -1), nouns);
+    if (body) return body + loc;
+  }
+  // Discourse/abstract subject noun + 是 (结果是 → 결과는, 原因是 → 원인은).
+  if (lastChar === "是") {
+    const headStr = run.slice(0, -1);
+    if (TOPIC_COPULA_HEADS.has(canonicalHan(headStr, SHINJITAI_MAP))) {
+      const body = knownNoun(headStr, nouns);
+      if (body) return withTopicParticle(body);
+    }
+  }
+  // 未 + known noun (未发现 → 미발견, 未完成 → 미완료).
+  if (first === "未") {
+    const body = knownNoun(run.slice(1), nouns);
+    if (body) return `미${body}`;
+  }
+  // 和 + known noun (和密码 → 및 비밀번호 / 와 비밀번호) or known noun + 和 (效果和 → 효과와).
+  if (first === "和") {
+    const body = knownNoun(run.slice(1), nouns);
+    if (body) {
+      if (HANGUL.test(prev)) return `${hasFinalConsonant(prev) ? "과" : "와"} ${body}`;
+      return `및 ${body}`;
+    }
+  }
+  if (lastChar === "和") {
+    const body = knownNoun(run.slice(0, -1), nouns);
+    if (body) return withAndParticle(body);
+  }
+  // Polite 请/請 + known phrase or noun (请直接 → 직접, 请确认 → 확인).
+  if (first === "请" || first === "請") {
+    const rest = run.slice(1);
+    const body = PHRASES.map.get(canonicalHan(rest, SHINJITAI_MAP)) ?? knownNoun(rest, nouns);
+    if (body) return body;
+  }
+  // Known noun/action + aspect 了 (添加了 → 추가됨 instead of 첨가료).
+  if (lastChar === "了") {
+    const headStr = run.slice(0, -1);
+    const body = knownNoun(headStr, nouns);
+    if (body) return `${body}됨`;
   }
   return null;
 }
@@ -269,12 +409,22 @@ function matchPhrase(run: string, prev: string, after: string, nouns: Matcher): 
 // word first, curated word before Hanja reading, and every position must read.
 // The whole-run word-table lookup runs before any splitting, so a genuine Korean
 // Hanja compound (시행착오, 도서목록, 안전성) keeps its table reading.
-const MAX_SEGMENT = 8;
+const MAX_SEGMENT = 16;
+const MAX_PARTIAL = 12;
 // One-character noun suffixes a Chinese compound may end with.
 const NOUN_TAIL = new Map([["化", "화"], ["性", "성"]]);
 
 function knownNoun(segment: string, nouns: Matcher): string | null {
   return cover(segment, nouns) ?? readShinjitai(segment, nouns) ?? readMixedVariant(segment)?.reading ?? null;
+}
+
+// A leading connective or adverb phrase that is NOT a Korean Hanja noun modifier
+// (但是, 如果, 因为, 即使, 或者, ...). Allowing it at position 0 of a compound turns
+// 但是问题 into `하지만 문제` instead of `단시문제`, while leaving Hanja modifiers
+// like 一般情况 (`일반상황`) untouched because `knownNoun("一般")` succeeds first.
+function leadingConnective(segment: string, nouns: Matcher): string | null {
+  if (segment.length < 2 || knownNoun(segment, nouns)) return null;
+  return PHRASES.map.get(canonicalHan(segment, SHINJITAI_MAP)) ?? null;
 }
 
 // Slices keep the original characters: cover() canonicalizes internally, and
@@ -294,12 +444,22 @@ function readSegments(run: string, nouns: Matcher): string | null {
     const cached = memo.get(at);
     if (cached !== undefined) return cached;
     let out: string | null = null;
-    for (let len = Math.min(MAX_SEGMENT, run.length - at); len >= 2 && out === null; len--) {
-      const head = knownNoun(run.slice(at, at + len), nouns);
-      if (!head) continue;
-      const rest = read(at + len);
-      if (rest === null) continue;
-      out = head + rest;
+    for (let len = Math.min(8, run.length - at); len >= 2 && out === null; len--) {
+      const piece = run.slice(at, at + len);
+      const head = knownNoun(piece, nouns);
+      if (head) {
+        const rest = read(at + len);
+        if (rest === null) continue;
+        out = head + rest;
+        continue;
+      }
+      if (at === 0 && at + len < run.length) {
+        const conn = leadingConnective(piece, nouns);
+        if (!conn) continue;
+        const rest = read(at + len);
+        if (rest === null) continue;
+        out = `${conn} ${rest}`;
+      }
     }
     memo.set(at, out);
     return out;
@@ -316,19 +476,43 @@ function readSegments(run: string, nouns: Matcher): string | null {
 // Slices keep the original characters, like readSegments. wordInitial applies
 // to the prefix only: a guessed first half starts a word (路由 → 노유), a guessed
 // tail sits inside one (乾涸 → 건학).
-function readPartialCompound(run: string, nouns: Matcher, wordInitial: boolean): { reading: string; guess: string } | null {
-  if (run.length < 4 || run.length > MAX_SEGMENT) return null;
-  for (let len = run.length - 2; len >= 2; len--) {
-    const head = knownNoun(run.slice(0, len), nouns);
-    if (head) {
-      const tail = readCharByChar(run.slice(len), { wordInitial: false, shinjitai: SHINJITAI_MAP });
-      if (tail) return { reading: head + tail, guess: run.slice(len) };
-      continue;
+function readPartialCompound(
+  run: string,
+  nouns: Matcher,
+  wordInitial: boolean,
+): { reading: string; guess: string; guessReading: string } | null {
+  if (run.length < 4 || run.length > MAX_PARTIAL) return null;
+  // Standard 2+2..8 compound split (preserves existing partial-compound behavior).
+  if (run.length <= 8) {
+    for (let len = run.length - 2; len >= 2; len--) {
+      const headSlice = run.slice(0, len);
+      const tailSlice = run.slice(len);
+      const head = knownNoun(headSlice, nouns);
+      if (head) {
+        const tail = readCharByChar(tailSlice, { wordInitial: false, shinjitai: SHINJITAI_MAP });
+        if (tail) return { reading: head + tail, guess: tailSlice, guessReading: tail };
+        continue;
+      }
+      const conn = leadingConnective(headSlice, nouns);
+      if (conn) {
+        const tail = readCharByChar(tailSlice, { wordInitial: true, shinjitai: SHINJITAI_MAP });
+        if (tail) return { reading: `${conn} ${tail}`, guess: tailSlice, guessReading: tail };
+        continue;
+      }
+      const guessed = readCharByChar(headSlice, { wordInitial, shinjitai: SHINJITAI_MAP });
+      if (!guessed) continue;
+      const rest = knownNoun(tailSlice, nouns);
+      if (rest) return { reading: guessed + rest, guess: headSlice, guessReading: guessed };
     }
-    const guessed = readCharByChar(run.slice(0, len), { wordInitial, shinjitai: SHINJITAI_MAP });
-    if (!guessed) continue;
-    const rest = knownNoun(run.slice(len), nouns);
-    if (rest) return { reading: guessed + rest, guess: run.slice(0, len) };
+  }
+  // Long clause whose tail is 100% covered by known nouns (e.g. 有两类问题需要修复):
+  // keep the known tail intact and guess only the 1-character leading verb/marker.
+  if (run.length >= 5) {
+    const rest = readSegments(run.slice(1), nouns);
+    if (rest) {
+      const lead = readCharByChar(run[0], { wordInitial, shinjitai: SHINJITAI_MAP });
+      if (lead) return { reading: `${lead}${rest}`, guess: run[0], guessReading: lead };
+    }
   }
   return null;
 }
@@ -426,6 +610,10 @@ export interface Finding {
   kind: "zh-unknown" | "ja-unknown" | "ja-shinjitai" | "ja-kana" | "zh-spaced" | "zh-guess";
   text: string;
   why: string;
+  /** Rewritten text when the sanitizer guessed a replacement (e.g. `zh-guess`). */
+  out?: string;
+  /** Which fallback produced the guess. */
+  rule?: "char" | "partial";
 }
 
 // Bare particles and postpositions after a Han span are how Chinese proper names
@@ -524,8 +712,13 @@ export function processText(text: string, options: ProcessOptions = {}): Process
   const nouns = nounMatcher(options.extraLexicon);
 
   const findings: Finding[] = [];
-  const flag = (kind: Finding["kind"], at: string, why: string) => {
-    if (findings.length < MAX_FINDINGS) findings.push({ kind, text: clip(at), why });
+  const flag = (kind: Finding["kind"], at: string, why: string, extra?: { out?: string; rule?: Finding["rule"] }) => {
+    if (findings.length < MAX_FINDINGS) {
+      const entry: Finding = { kind, text: clip(at), why };
+      if (extra?.out) entry.out = clip(extra.out);
+      if (extra?.rule) entry.rule = extra.rule;
+      findings.push(entry);
+    }
   };
   let count = 0;
 
@@ -539,6 +732,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
     // Japanese original or quotation: the line reads as Japanese.
     if (isJapaneseLine(line)) return line;
     const original = line;
+    const originalQuotes = japaneseQuotes(original);
     line = original.replace(HAN_TOKEN, (token: string, at: number) => {
       if (!HANGUL.test(token)) return token;
       const reading = readMixedVariant(token);
@@ -555,7 +749,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       if (cited(original, at, token.length)) return token;
       // Only a quotation that reads as Japanese is out of bounds; Korean prose may
       // quote a Hanja term and still want it read.
-      if (japaneseQuotes(original).some(([start, stop]) => at >= start && end <= stop)) return token;
+      if (originalQuotes.some(([start, stop]) => at >= start && end <= stop)) return token;
       const spelled = token.slice(0, reading.source.length);
       if (protect?.(token) || protect?.(reading.source) || protect?.(spelled)) return token;
       if (protect && [...reading.source.matchAll(CJK_RUN)].some(([span]) => protect(span))) return token;
@@ -596,7 +790,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       }
       // A kana tail belongs to the Korean word before it, not to a Japanese
       // sentence: read it and move on. Dictionary entries win when present.
-      if (KANA_MAP.has(run[0] ?? "") && !cover(run, JA) && !protect?.(run)) {
+      if (KANA.test(run[0] ?? "") && !cover(run, JA) && !protect?.(run)) {
         const tailKana = kanaTail(run, prev, after);
         if (tailKana) {
           if (tailKana.trimPrev) out = out.slice(0, -1);
@@ -617,7 +811,7 @@ export function processText(text: string, options: ProcessOptions = {}): Process
       const korean =
         (isJapanese ? cover(run, JA) : matchPhrase(run, prev, after, nouns) ?? cover(run, nouns)) ??
         readShinjitai(run, nouns) ??
-        (isJapanese || cited(line, at, run.length) ? null : readMixedVariant(run)?.reading ?? null);
+        (isJapanese || cited(line, at, run.length) ? null : readMixedVariant(run)?.reading ?? readWrapped(run, prev, nouns));
       if (!korean) {
         // Last resort before the span is left in Chinese: read it character by
         // character. A word the tables know never reaches here, so this only
@@ -636,15 +830,21 @@ export function processText(text: string, options: ProcessOptions = {}): Process
             asked = Boolean(protect?.(word.slice(start, word.length - tailHangul.length + end)));
           }
         }
-        const guarded = isJapanese
-          || /[·・]\s*$/u.test(line.slice(0, at - head.length)) || /^\s*[·・]/u.test(after.slice(tailHangul.length))
+        const protectedSpan =
+          /[·・]\s*$/u.test(line.slice(0, at - head.length)) || /^\s*[·・]/u.test(after.slice(tailHangul.length))
           || isGloss(line, at, after[tailHangul.length] ?? "")
           || asked;
+        if (protectedSpan) {
+          out += run;
+          continue;
+        }
         let guessed: string | undefined;
         // The span to report: only a guess is reported, and only the part that was
         // guessed. A compound the tables split needs no warning.
         let guessSpan: string | null = null;
-        if (!guarded) {
+        let guessOut: string | undefined;
+        let guessRule: Finding["rule"];
+        if (!isJapanese) {
           const split = readSegments(run, nouns);
           if (split) guessed = split;
           else {
@@ -652,10 +852,16 @@ export function processText(text: string, options: ProcessOptions = {}): Process
             if (partial) {
               guessed = partial.reading;
               guessSpan = partial.guess;
+              guessOut = partial.guessReading;
+              guessRule = "partial";
             } else {
               // readMixedVariant already ran in the reading chain above.
               guessed = readCharByChar(run, { wordInitial: !HANGUL.test(prev), shinjitai: SHINJITAI_MAP });
-              if (guessed) guessSpan = run;
+              if (guessed) {
+                guessSpan = run;
+                guessOut = guessed;
+                guessRule = "char";
+              }
             }
           }
         }
@@ -664,21 +870,26 @@ export function processText(text: string, options: ProcessOptions = {}): Process
           out += fixed ? `${guessed}${fixed.replacement}` : guessed;
           if (fixed) last += fixed.consumed;
           count++;
-          if (guessSpan) flag("zh-guess", guessSpan, "no dictionary reading, read per character");
+          if (guessSpan) {
+            flag("zh-guess", guessSpan, "no dictionary reading, read per character", { out: guessOut, rule: guessRule });
+          }
           continue;
         }
         // Attached spans are the leak signature. Spaced spans are reported too,
         // under their own kind, because 造字를 is a leak while 北京市처럼 is a name
-        // that no table reads.
-        if (attached || shinjitai) {
-          flag(shinjitai ? "ja-shinjitai" : isJapanese ? "ja-unknown" : "zh-unknown", run,
-            shinjitai ? "Japanese shinjitai, no word-table reading"
-              : isJapanese ? "Japanese leak, no dictionary reading" : "Han leak, no dictionary reading");
-        } else if (isJapanese && !HAN.test(run)) {
-          // Kana alone is never Korean: no reading here, so the span is reported
-          // instead of vanishing from the count.
-          flag("ja-kana", run, "kana run, no dictionary reading");
-        } else if (!isJapanese && run.length >= 2 && run.length <= 4 && !cited(line, at, run.length)) {
+        // that no table reads. Kana-bearing spans always classify as Japanese,
+        // even when they also carry a shinjitai character (同じ揺れ, 時点で).
+        if (isJapanese) {
+          if (!HAN.test(run)) {
+            flag("ja-kana", run, "kana run, no dictionary reading");
+          } else if (attached || shinjitai) {
+            flag("ja-unknown", run, "Japanese leak, no dictionary reading");
+          }
+        } else if (shinjitai) {
+          flag("ja-shinjitai", run, "Japanese shinjitai, no word-table reading");
+        } else if (attached) {
+          flag("zh-unknown", run, "Han leak, no dictionary reading");
+        } else if (run.length >= 2 && run.length <= 4 && !cited(line, at, run.length)) {
           flag("zh-spaced", run, "spaced Han span, needs context");
         }
         out += run;
@@ -722,18 +933,30 @@ export function diagnose(text: string): Finding[] {
 }
 
 /**
- * Spans the user's own message asked about, so an answer must keep them.
+ * Spans the user's own messages asked about, so an answer must keep them.
  *
- * A pasted document is not a question about a term: once the message is long,
- * only spans the user actually delimited (quotes, backticks, a term list) count,
- * otherwise one incidental mention would protect a word across a whole reply.
+ * Accepts either the latest user message (string) or a list of recent user
+ * messages ordered most-recent first. A pasted document is not a question about
+ * a term: once a message is long, only spans the user actually delimited (quotes,
+ * backticks) count. Earlier short messages in the session contribute their
+ * CJK/kana spans too so artist names and terms discussed a turn or two ago stay
+ * protected instead of being mangled or repeatedly flagged.
  */
-export function askedSpans(message: string): (span: string) => boolean {
-  if (!message) return () => false;
+export function askedSpans(messages: string | readonly string[]): (span: string) => boolean {
+  const list = typeof messages === "string" ? (messages ? [messages] : []) : messages.filter(Boolean);
+  if (!list.length) return () => false;
   const delimited = /[`"「『']([^`"」』']{1,20})[`"」』']/gu;
   const terms = new Set<string>();
-  for (const m of message.matchAll(delimited)) terms.add(m[1].trim());
-  // A short question is about its terms even without quotes.
-  const short = message.length <= 400;
-  return (span: string) => terms.has(span) || (short && message.includes(span));
+  for (let i = 0; i < list.length; i++) {
+    const msg = list[i];
+    for (const m of msg.matchAll(delimited)) terms.add(m[1].trim());
+    // Earlier short turns preserve any CJK/kana terms the user named directly.
+    if (i > 0 && msg.length <= 400) {
+      for (const m of msg.matchAll(CJK_RUN)) terms.add(m[0]);
+    }
+  }
+  // A short latest question is about its terms even without quotes.
+  const latest = list[0];
+  const shortLatest = latest.length <= 400;
+  return (span: string) => terms.has(span) || (shortLatest && latest.includes(span));
 }

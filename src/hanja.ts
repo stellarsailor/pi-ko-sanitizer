@@ -221,13 +221,26 @@ function tableCharacterReading(char: string): string | undefined {
 
 /**
  * A simplified character the word table never spells has no reading of its own,
- * so it is read through its traditional forms. One surviving reading is a fact;
+ * so it is read through its traditional forms. Word-table readings (`CHAR_BEST`)
+ * are preferred over the rare single-character table so an archaic homograph
+ * never overrides a common modern character. One surviving reading is a fact;
  * two different ones would be a choice, so the span gives up instead.
  */
 function traditionalCharacterReading(char: string): string | undefined {
+  const forms = traditionalForms(char);
+  if (!forms.length) return undefined;
   let found: string | undefined;
-  for (const form of traditionalForms(char)) {
-    const reading = CHAR_BEST.get(form) ?? tableCharacterReading(form);
+  let sawWordTable = false;
+  for (const form of forms) {
+    const reading = CHAR_BEST.get(form);
+    if (!reading) continue;
+    sawWordTable = true;
+    if (found && found !== reading) return undefined;
+    found = reading;
+  }
+  if (sawWordTable) return found;
+  for (const form of forms) {
+    const reading = tableCharacterReading(form);
     if (!reading) continue;
     if (found && found !== reading) return undefined;
     found = reading;

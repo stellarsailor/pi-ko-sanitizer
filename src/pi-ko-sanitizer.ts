@@ -103,30 +103,42 @@ export function localLexicon(): ReadonlyArray<readonly [string, string]> | undef
 /** Store a fingerprint of the leak instead of the leak itself. */
 export function findingRecord(finding: Finding): Record<string, unknown> {
   const digest = createHash("sha1").update(finding.text).digest("hex").slice(0, 10);
-  return LOG_TEXT
-    ? { kind: finding.kind, len: finding.text.length, digest, text: redact(finding.text) }
-    : { kind: finding.kind, len: finding.text.length, digest };
+  if (!LOG_TEXT) return { kind: finding.kind, len: finding.text.length, digest };
+  const record: Record<string, unknown> = {
+    kind: finding.kind,
+    len: finding.text.length,
+    digest,
+    text: redact(finding.text),
+  };
+  if (finding.out) record.out = redact(finding.out);
+  if (finding.rule) record.rule = finding.rule;
+  return record;
 }
 
 // The user asked about a term, so the answer must keep it: 造字 in a question about
-// Chinese characters is content, not a leak. Read the last user message from the
-// session and treat every span it mentions as untouchable.
-function lastUserText(ctx: ExtensionContext): string {
+// Chinese characters is content, not a leak. Collect recent user messages from the
+// session (most recent first) so names and terms discussed earlier in the thread
+// stay protected across follow-up turns.
+const RECENT_USER_TURNS = 12;
+
+export function recentUserTexts(ctx: ExtensionContext, limit = RECENT_USER_TURNS): string[] {
+  const texts: string[] = [];
   try {
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
-    for (let i = entries.length - 1; i >= 0; i--) {
+    for (let i = entries.length - 1; i >= 0 && texts.length < limit; i--) {
       const message = (entries[i] as { message?: { role?: string; content?: unknown } }).message;
       if (!message || message.role !== "user") continue;
       const parts = Array.isArray(message.content) ? message.content : [];
-      return parts
+      const text = parts
         .filter((p): p is { type: "text"; text: string } => (p as { type?: string }).type === "text")
         .map((p) => p.text)
         .join("\n");
+      if (text) texts.push(text);
     }
   } catch {
     // A missing session must not stop the pass.
   }
-  return "";
+  return texts;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -140,7 +152,7 @@ export default function (pi: ExtensionAPI) {
     if (OFF || message.role !== "assistant") return;
     let changed = 0;
     const found: Finding[] = [];
-    const protect = askedSpans(lastUserText(ctx));
+    const protect = askedSpans(recentUserTexts(ctx));
     const content = message.content.map((part) => {
       if (part.type !== "text") return part;
       const result = processText(part.text, { protect, extraLexicon });
@@ -151,14 +163,24 @@ export default function (pi: ExtensionAPI) {
     replaced += changed;
     flagged += found.length;
 
-    log({
-      t: new Date().toISOString(),
-      pid: process.pid,
-      msg: "reply",
-      chars: content.reduce((n, p) => n + (p.type === "text" ? p.text.length : 0), 0),
-      changed,
-      flagged: found.length,
-    });
+    const chars = content.reduce((n, p) => n + (p.type === "text" ? p.text.length : 0), 0);
+    // Skip empty tool-call turns that carry no text and no findings so the
+    // diagnostic log is not filled with zero-signal rows.
+    if (chars > 0 || changed > 0 || found.length > 0) {
+      const model = typeof (message as { model?: unknown }).model === "string"
+        ? (message as { model: string }).model
+        : undefined;
+      const entry: Record<string, unknown> = {
+        t: new Date().toISOString(),
+        pid: process.pid,
+        msg: "reply",
+        chars,
+        changed,
+        flagged: found.length,
+      };
+      if (model) entry.model = model;
+      log(entry);
+    }
     if (DEBUG) log({ t: new Date().toISOString(), pid: process.pid, msg: "inspect", parts: content.length });
     if (found.length) log({ t: new Date().toISOString(), pid: process.pid, msg: "findings", count: found.length, findings: found.map(findingRecord) });
     if (changed === 0) return;

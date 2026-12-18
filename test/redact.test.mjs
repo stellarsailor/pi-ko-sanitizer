@@ -34,29 +34,49 @@ test("ordinary text and reserved example URLs are not redacted", () => {
 });
 
 test("findings are represented by a consistent fingerprint by default", () => {
-  const finding = { kind: "zh-unknown", text: "固化", why: "synthetic fixture" };
-  const record = findingRecord(finding);
+  const entry = new URL("../src/pi-ko-sanitizer.ts", import.meta.url).href;
+  const script = `
+    const { findingRecord } = await import(${JSON.stringify(entry)});
+    const finding = { kind: "zh-guess", text: "固化", out: "고화", rule: "char", why: "synthetic fixture" };
+    process.stdout.write(JSON.stringify([findingRecord(finding), findingRecord(finding)]));
+  `;
+  const out = execFileSync(process.execPath, ["--input-type=module", "--experimental-strip-types", "-e", script], {
+    env: { ...process.env, PI_KO_SANITIZER_LOG_TEXT: "" },
+    encoding: "utf8",
+  });
+  const [record, repeat] = JSON.parse(out);
   assert.deepEqual(Object.keys(record).sort(), ["digest", "kind", "len"]);
   assert.equal(record.len, 2);
   assert.match(record.digest, /^[0-9a-f]{10}$/);
-  assert.equal(record.digest, findingRecord(finding).digest);
+  assert.equal(record.digest, repeat.digest);
 });
 
 // PI_KO_SANITIZER_LOG_TEXT is read once at module load, so the raw-text branch is
 // checked in a child process. That branch is the one the leak harvest depends on.
-test("raw text logging keeps the span but still redacts a credential", () => {
+test("raw text logging keeps the span and guess output while redacting credentials", () => {
   const entry = new URL("../src/pi-ko-sanitizer.ts", import.meta.url).href;
+  const secret = `sk-${"fake".repeat(10)}`;
   const script = `
     const { findingRecord } = await import(${JSON.stringify(entry)});
-    process.stdout.write(JSON.stringify(findingRecord({ kind: "zh-unknown", text: "固化 " + ${JSON.stringify(`sk-${"fake".repeat(10)}`)}, why: "synthetic fixture" })));
+    process.stdout.write(JSON.stringify(findingRecord({
+      kind: "zh-guess",
+      text: "固化 " + ${JSON.stringify(secret)},
+      out: "고화 " + ${JSON.stringify(secret)},
+      rule: "char",
+      why: "synthetic fixture",
+    })));
   `;
   const out = execFileSync(process.execPath, ["--input-type=module", "--experimental-strip-types", "-e", script], {
     env: { ...process.env, PI_KO_SANITIZER_LOG_TEXT: "1" },
     encoding: "utf8",
   });
   const record = JSON.parse(out);
-  assert.equal(record.kind, "zh-unknown");
+  assert.equal(record.kind, "zh-guess");
+  assert.equal(record.rule, "char");
   assert.ok(record.text.startsWith("固化 "));
   assert.match(record.text, /<redacted:sk-f…/);
   assert.ok(!record.text.includes("fakefake"));
+  assert.ok(record.out.startsWith("고화 "));
+  assert.match(record.out, /<redacted:sk-f…/);
+  assert.ok(!record.out.includes("fakefake"));
 });
