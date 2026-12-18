@@ -1,6 +1,6 @@
 {
   "name": "pi-ko-sanitizer",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Replace leaked Chinese and Japanese in Korean replies with natural Korean, using bundled word tables and no model call.",
   "license": "MIT",
   "author": "stellarsailor",

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 - 2026-12-18
 
 - Protect requested terms in plain-string user messages (`content: string`) as well as structured text-part arrays, and ignore malformed non-text parts safely. Also recognize curly quotes (`“…”`, `‘…’`) when extracting delimited terms from long user messages.
 - Retry all four bundled word tables (`hanja`, `hanja-chars`, `japanese-headings`, `hanzi-simplified`) after a 5-second backoff when a transient read fails instead of caching an empty table for the lifetime of the process. Character-frequency statistics wait until `hanja` loads, and lexicon matchers rebuild once `hanzi-simplified` becomes available.
