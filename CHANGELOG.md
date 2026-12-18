@@ -1,7 +1,17 @@
 # Changelog
 
-## 0.1.6 - 2026-12-04
+## 0.1.7 - 2026-12-18
 
+- Modern PRC/Taiwanese glyphs are bridged to the KS X 1001 Hanja forms the 236k word table indexes (教→敎, 產→産, 清→淸, 查→査, 真→眞, …). Modern spellings that OpenCC leaves unchanged (真相, 清白, 即刻, 拒绝, 教育, 产量) now reach the word table instead of falling back to character readings.
+- Character fallback prefers the word-table reading over the rare single-character table, so an archaic homograph cannot override a common reading (证据 → 증거).
+- Kana tails attached to Hangul read digraphs (シャ, ティ, …), nasal ン/ん, sokuon ッ/っ and the long-vowel mark ー, up to 6 kana.
+- Chinese function-word affixes are unwrapped around a known noun after whole-span lookups: 的/未/和/请/了 and locatives 中/下/里/前/后, with the Korean particle following the final consonant of the replacement (结果是 → 결과는, 过程中 → 과정 중, 效果和 → 효과와, 添加了 → 추가됨).
+- A leading connective phrase is split from the compound that follows it (但是问题 → 하지만 문제).
+- Lexicon additions from the diagnostic logs: nouns (证据 → 증거, 网盘 → 클라우드 드라이브, 列表 → 목록, 密码 → 비밀번호, …), connectives (即使 → 설령, 如下 → 다음과 같이, 或者是 → 또는, …), and Japanese prose or loanwords (場合は, つまり, スキップ, デフォルト, …).
+- Terms from the last 12 user turns stay protected, so a name or term asked about earlier in the thread survives follow-up replies.
+- Diagnostic logging: empty tool-call turns are skipped, reply rows record the model name, and raw-text findings keep the guessed output (`out`) and rule (`rule`) beside the redacted span.
+- Kana-bearing spans always classify as Japanese even when they also carry a shinjitai character, so `同じ揺れ` and `時点で` report `ja-unknown` instead of `ja-shinjitai`, and a bare kana run always reports `ja-kana`.
+- Tests: `test/evolution-2026-12.test.mjs` covers the new behavior; `findingRecord` tests check `out`/`rule` and credential redaction in a child process.
 - A Korean word right after a Han span keeps its boundary. Only the first character of the following Hangul was inspected, so `数据이다` came out as 데이터가다 and `修改가능합니다` as 수정이능합니다. The whole Hangul tail now has to match a particle entry, so 이다, 이에요, 가능합니다 and 가이드 are left alone while a real particle is still repaired. 로/으로 also follows the final consonant of the replacement now (파일로, 수정으로, 모듈로).
 - The Hanja gloss check reads only the two characters before a Han span. A bracket earlier on the line (참고(1)) no longer protects a Han span later on the same line, which used to leave Han characters on screen.
 - The dictionary is split into nouns and phrases. An adverb is replaced only as a whole span, so `可能한` reads 가능한 instead of 아마한, `完全한` reads 완전한, and `一般情况` is no longer 일반적으로상황. A noun still joins the words around it.
