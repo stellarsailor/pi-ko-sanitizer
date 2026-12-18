@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -19,8 +19,9 @@ function read(home) {
   }));
 }
 
-test("the local names file is read when present, and a broken one is ignored", () => {
+test("the local names file is read when present, and a broken one is ignored", (t) => {
   const home = mkdtempSync(join(tmpdir(), "ko-sanitizer-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   assert.equal(read(home), null);
   const file = join(home, ".pi", "agent", "ko-sanitizer-lexicon.json");
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });

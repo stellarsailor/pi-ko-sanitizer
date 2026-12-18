@@ -33,44 +33,51 @@ const KOREAN_VARIANT_MAP = new Map<string, string>(KOREAN_HANJA_VARIANTS);
 // cap keeps one leak from stalling the pass. An over-long run keeps the direct
 // reading it already had.
 const MAX_FORMS = 12;
+const RETRY_DELAY_MS = 5_000;
 let loaded = false;
+let retryAt = 0;
 
 function load(): void {
-  if (loaded) return;
-  loaded = true;
-  try {
-    for (const row of readWordTable("hanzi-simplified").split("\n")) {
-      const [char, values] = row.split("\t");
-      if (!char || char.length !== 1 || !values) continue;
-      const rawForms = values.split(SEP).filter((form) => form.length === 1);
-      // Fold dead modern glyphs onto their KS X 1001 equivalents so OpenCC outputs
-      // like 产→產 and 绝→絕 land on 産 and 絶 in the Korean word table.
-      const forms = [...new Set(rawForms.map((form) => KOREAN_VARIANT_MAP.get(form) ?? form))]
-        .filter((form) => form !== char);
-      if (forms.length) FORMS.set(char, forms);
-      for (const form of rawForms) {
-        const seen = TRAD_TO_SIMP.get(form);
-        if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
-      }
-      for (const form of forms) {
-        const seen = TRAD_TO_SIMP.get(form);
-        if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
-      }
-    }
-    // Bridge modern glyphs that OpenCC leaves unchanged (真, 清, 即, 查, 教, ...).
-    for (const [modern, korean] of KOREAN_HANJA_VARIANTS) {
-      const existing = FORMS.get(modern);
-      if (!existing) FORMS.set(modern, [korean]);
-      else if (!existing.includes(korean)) existing.push(korean);
-      if (!TRAD_TO_SIMP.has(korean)) {
-        TRAD_TO_SIMP.set(korean, TRAD_TO_SIMP.get(modern) ?? modern);
-      }
-    }
-  } catch {
-    // A missing supplemental table must not drop or delay the reply.
-    FORMS.clear();
-    TRAD_TO_SIMP.clear();
+  if (loaded || Date.now() < retryAt) return;
+  const table = readWordTable("hanzi-simplified");
+  if (!table) {
+    retryAt = Date.now() + RETRY_DELAY_MS;
+    return;
   }
+  for (const row of table.split("\n")) {
+    const [char, values] = row.split("\t");
+    if (!char || char.length !== 1 || !values) continue;
+    const rawForms = values.split(SEP).filter((form) => form.length === 1);
+    // Fold dead modern glyphs onto their KS X 1001 equivalents so OpenCC outputs
+    // like 产→產 and 绝→絕 land on 産 and 絶 in the Korean word table.
+    const forms = [...new Set(rawForms.map((form) => KOREAN_VARIANT_MAP.get(form) ?? form))]
+      .filter((form) => form !== char);
+    if (forms.length) FORMS.set(char, forms);
+    for (const form of rawForms) {
+      const seen = TRAD_TO_SIMP.get(form);
+      if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
+    }
+    for (const form of forms) {
+      const seen = TRAD_TO_SIMP.get(form);
+      if (seen === undefined || (!BMP.test(seen) && BMP.test(char))) TRAD_TO_SIMP.set(form, char);
+    }
+  }
+  // Bridge modern glyphs that OpenCC leaves unchanged (真, 清, 即, 查, 教, ...).
+  for (const [modern, korean] of KOREAN_HANJA_VARIANTS) {
+    const existing = FORMS.get(modern);
+    if (!existing) FORMS.set(modern, [korean]);
+    else if (!existing.includes(korean)) existing.push(korean);
+    if (!TRAD_TO_SIMP.has(korean)) {
+      TRAD_TO_SIMP.set(korean, TRAD_TO_SIMP.get(modern) ?? modern);
+    }
+  }
+  if (FORMS.size === 0) retryAt = Date.now() + RETRY_DELAY_MS;
+  else loaded = true;
+}
+
+export function isVariantsLoaded(): boolean {
+  load();
+  return loaded;
 }
 
 /**

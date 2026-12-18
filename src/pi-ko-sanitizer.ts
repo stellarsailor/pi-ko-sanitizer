@@ -126,11 +126,19 @@ export function recentUserTexts(ctx: ExtensionContext, limit = RECENT_USER_TURNS
   try {
     const entries = ctx.sessionManager?.getBranch?.() ?? [];
     for (let i = entries.length - 1; i >= 0 && texts.length < limit; i--) {
-      const message = (entries[i] as { message?: { role?: string; content?: unknown } }).message;
+      const message = (entries[i] as { message?: { role?: string; content?: unknown } } | undefined)?.message;
       if (!message || message.role !== "user") continue;
-      const parts = Array.isArray(message.content) ? message.content : [];
+      const parts = typeof message.content === "string"
+        ? [{ type: "text", text: message.content }]
+        : Array.isArray(message.content) ? message.content : [];
       const text = parts
-        .filter((p): p is { type: "text"; text: string } => (p as { type?: string }).type === "text")
+        .filter(
+          (p): p is { type: "text"; text: string } =>
+            Boolean(p) &&
+            typeof p === "object" &&
+            (p as { type?: string }).type === "text" &&
+            typeof (p as { text?: unknown }).text === "string",
+        )
         .map((p) => p.text)
         .join("\n");
       if (text) texts.push(text);
@@ -143,8 +151,8 @@ export function recentUserTexts(ctx: ExtensionContext, limit = RECENT_USER_TURNS
 
 export default function (pi: ExtensionAPI) {
   // The tables cost about 250 ms to build; pay it while Pi finishes starting.
-  setImmediate(preloadWordTables);
-  const extraLexicon = localLexicon();
+  if (!OFF) setImmediate(preloadWordTables);
+  const extraLexicon = OFF ? undefined : localLexicon();
   let replaced = 0;
   let flagged = 0;
 

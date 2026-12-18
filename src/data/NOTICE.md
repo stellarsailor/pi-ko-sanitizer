@@ -51,6 +51,7 @@ Download the pinned Hanja text linked above and the November 2026 snapshot of th
 
 ```bash
 python3 scripts/build-lexicons.py /path/to/hanja.txt /path/to/krdict.zip
+python3 scripts/build-hanja-chars.py /path/to/hanja.txt
 python3 scripts/build-variants.py /path/to/STCharacters.txt
 ```
 

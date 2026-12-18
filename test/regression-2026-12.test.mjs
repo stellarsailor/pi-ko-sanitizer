@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { processText, sanitize } from "../src/sanitize.ts";
+import { askedSpans, processText, sanitize } from "../src/sanitize.ts";
 
 // Synthetic cases only. Do not paste inputs or outputs from a real session.
 test("the modern Korean word wins over the literal Hanja reading", () => {
@@ -194,4 +194,36 @@ test("a compound is read as words, and only the unknown root is reported", () =>
     { kind: "zh-guess", text: "清理" },
     { kind: "zh-guess", text: "清理" },
   ]);
+});
+
+test("이라 drops its initial vowel after a vowel-ending replacement", () => {
+  assert.equal(sanitize("원인은 问题이라 생각합니다.").text, "원인은 문제라 생각합니다.");
+  assert.equal(sanitize("이것은 错误라 부릅니다.").text, "이것은 오류라 부릅니다.");
+  assert.equal(sanitize("이것은 按钮라 부릅니다.").text, "이것은 버튼이라 부릅니다.");
+});
+
+test("mixed glosses with Hangul before Han stay untouched while parenthetical clauses still read", () => {
+  assert.deepEqual(sanitize("조사(조査)와 행렬(행列) 표기입니다."), {
+    text: "조사(조査)와 행렬(행列) 표기입니다.",
+    count: 0,
+  });
+  assert.equal(sanitize("결과(数据이다)를 확인하세요.").text, "결과(데이터이다)를 확인하세요.");
+});
+
+test("inline code and URLs do not split heading, Japanese line, or quotation context", () => {
+  assert.equal(sanitize("## まとめ\n\n`config.json` 파일을 확인했습니다.").text, "## 요약\n\n`config.json` 파일을 확인했습니다.");
+  assert.equal(sanitize("きっかけ: `config.json` 파일을 확인했습니다.").text, "계기: `config.json` 파일을 확인했습니다.");
+  const jaLine = "한국어 안내입니다.\nこれは新しい `config` の 修改。";
+  assert.deepEqual(sanitize(jaLine), { text: jaLine, count: 0 });
+  const jaQuote = '참고: "これは https://example.test 修改 です"';
+  assert.deepEqual(sanitize(jaQuote), { text: jaQuote, count: 0 });
+});
+
+test("a single unread astral Han character is not flagged as a multi-character span, and curly quotes protect terms", () => {
+  const astral = processText("표기 𠀀 확인");
+  assert.equal(astral.text, "표기 𠀀 확인");
+  assert.deepEqual(astral.findings, []);
+  const protect = askedSpans(`${"설명입니다. ".repeat(60)}“修改”와 ‘使用’은 어떤 뜻인가요?`);
+  const result = processText("질문한 修改와 使用은 두고 按钮만 고칩니다.", { protect });
+  assert.equal(result.text, "질문한 修改와 使用은 두고 버튼만 고칩니다.");
 });
