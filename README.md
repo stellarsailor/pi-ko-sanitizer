@@ -1,6 +1,6 @@
 # pi-ko-sanitizer
 
-**English** | [한국어](README-ko.md)
+**English** · [한국어](README-ko.md) · [日本語](README-ja.md) · [简体中文](README-zh-CN.md) · [Français](README-fr.md) · [Español](README-es.md) · [Português (Brasil)](README-pt-BR.md)
 
 A [Pi](https://pi.dev) extension that replaces stray Chinese and Japanese words in otherwise Korean replies. This is post-processing, not a translator or a character blacklist.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9 - 2026-12-19
+
+- Add Japanese, Simplified Chinese, French, Spanish, and Brazilian Portuguese README translations and link all 7 language versions from the README header.
+
 ## 0.1.8 - 2026-12-18
 
 - Protect requested terms in plain-string user messages (`content: string`) as well as structured text-part arrays, and ignore malformed non-text parts safely. Also recognize curly quotes (`“…”`, `‘…’`) when extracting delimited terms from long user messages.

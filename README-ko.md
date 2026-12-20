@@ -1,6 +1,6 @@
 # pi-ko-sanitizer
 
-[English](README.md) | **한국어**
+[English](README.md) · **한국어** · [日本語](README-ja.md) · [简体中文](README-zh-CN.md) · [Français](README-fr.md) · [Español](README-es.md) · [Português (Brasil)](README-pt-BR.md)
 
 한국어 답변에 섞여 나온 중국어와 일본어 단어를 한국어로 바꾸는 [Pi](https://pi.dev) 확장입니다. 답변을 만든 뒤 일부 표현을 교정하며, 문장 전체를 번역하거나 특정 문자를 무조건 지우지 않습니다.
 
